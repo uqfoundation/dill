@@ -101,6 +101,9 @@ try:
 except ImportError:
     HAS_CTYPES = False
     IS_PYPY = False
+# hidden metaclasses of user-defined ctypes classes, mapped to a public
+# ctypes class they can be rebuilt from at load time (filled in below)
+_ctypes_metatypes = {}
 OLDPYPY7323 = IS_PYPY and (sys.pypy_version_info[:3] < (7,3,23))
 OLDPYPY8001 = IS_PYPY and (sys.pypy_version_info[:3] < (8,0,1))
 NumpyUfuncType = None
@@ -1929,6 +1932,11 @@ def save_type(pickler, obj, postproc_list=None):
         #     warnings.warn('Type %r may only exist on this implementation of Python and cannot be unpickled in other implementations.' % (obj,), PicklingWarning)
         pickler.save_reduce(_load_type, (_typemap[obj],), obj=obj)
         logger.trace(pickler, "# T1")
+    elif obj in _ctypes_metatypes:
+        # special case: the hidden metaclasses of ctypes classes
+        logger.trace(pickler, "T1: %s", obj)
+        pickler.save_reduce(type, (_ctypes_metatypes[obj],), obj=obj)
+        logger.trace(pickler, "# T1")
     elif obj.__bases__ == (tuple,) and all([hasattr(obj, attr) for attr in ('_fields','_asdict','_make','_replace')]):
         # special case: namedtuples
         logger.trace(pickler, "T6: %s", obj)
@@ -1992,6 +2000,16 @@ def save_type(pickler, obj, postproc_list=None):
 
             for name in slots:
                 _dict.pop(name, None)
+
+            if type(obj) in _ctypes_metatypes:
+                # ctypes generates the C field descriptors from _fields_ and
+                # the byte-swapped variants of the class when the class is
+                # created; drop them from the saved dict as the metaclass
+                # rebuilds them at load time.
+                for _field in obj.__dict__.get('_fields_', ()):
+                    _dict.pop(_field[0], None)
+                _dict.pop('__ctype_be__', None)
+                _dict.pop('__ctype_le__', None)
 
             if isinstance(obj, abc.ABCMeta):
                 logger.trace(pickler, "ABC: %s", obj)
@@ -2238,6 +2256,16 @@ if HAS_CTYPES and hasattr(ctypes, 'pythonapi'):
         pickler.save_reduce(_create_capsule, (pointer, name, context, destructor), obj=obj)
         logger.trace(pickler, "# Cap")
     _incedental_reverse_typemap['PyCapsuleType'] = PyCapsuleType
+
+if HAS_CTYPES:
+    # The metaclasses of user-defined ctypes classes (_ctypes.PyCStructType,
+    # _ctypes.UnionType, ...) are not accessible as module attributes, so
+    # they cannot be pickled by reference; pickling them by value fails as
+    # they hold recursive self-references. Map each hidden metaclass to a
+    # public ctypes class it can be rebuilt from at load time.
+    for _pubcls in (ctypes.py_object, ctypes.Structure, ctypes.Union, ctypes.Array):
+        _ctypes_metatypes.setdefault(type(_pubcls), _pubcls)
+    _incedental_reverse_typemap['CTypeType'] = type(ctypes.Structure)
     _reverse_typemap['PyCapsuleType'] = PyCapsuleType
     _incedental_types.add(PyCapsuleType)
 else:
