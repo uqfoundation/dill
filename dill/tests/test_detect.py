@@ -50,6 +50,18 @@ def test_baditems_without_equality():
     assert result[1] is second
 
 
+def test_baditems_mapping_keys():
+    class Unpicklable:
+        def __reduce__(self):
+            raise TypeError("cannot pickle")
+
+    key = Unpicklable()
+    # a mapping's items are its keys and its values
+    assert baditems({key: 1}) == [key]
+    d = {1: key, key: 2}
+    result = baditems(d)
+    assert len(result) == 1 and result[0] is key
+
 def test_parent():
     x = [4,5,6,7]
     listiter = iter(x)
