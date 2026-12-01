@@ -50,6 +50,24 @@ def test_baditems_without_equality():
     assert result[1] is second
 
 
+def test_baditems_does_not_consume_iterators():
+    class Unpicklable:
+        def __reduce__(self):
+            raise TypeError("cannot pickle")
+
+    # a generator itself fails to pickle, so it is a bad item
+    marker = Unpicklable()
+    def gen():
+        yield marker
+    g = gen()
+    assert baditems(g) == [g]
+    assert list(g) == [marker]  # generator was not consumed
+
+    # iterators are inspected, not iterated (iterating consumes them)
+    it = iter([1, 2, 3])
+    assert baditems(it) == []
+    assert list(it) == [1, 2, 3]
+
 def test_parent():
     x = [4,5,6,7]
     listiter = iter(x)
