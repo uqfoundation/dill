@@ -194,6 +194,13 @@ def test_namedtuple_class_attributes():
     Relabeled = dill.copy(make_relabeled())
     assert Relabeled(1, 2)._replace(c=3) == (3, 2)
 
+    def make_documented():
+        Doc = namedtuple('Doc', ['a'])
+        Doc._asdict.__doc__ = 'custom'
+        return Doc
+
+    assert dill.copy(make_documented())._asdict.__doc__ == 'custom'
+
     def make_single():
         Single = namedtuple('Single', ['x', 'y'])
         Single.__new__ = staticmethod(lambda cls, x: tuple.__new__(cls, (x, x)))

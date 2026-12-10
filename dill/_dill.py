@@ -1064,7 +1064,8 @@ def _namedtuple_extras(cls):
                     except ValueError: # pragma: no cover (empty cell)
                         cells.append(missing)
                 names = dict((n, f.__globals__.get(n, missing)) for n in f.__code__.co_names)
-                return (f.__defaults__ or None, f.__kwdefaults__ or None, cells, names)
+                return (f.__defaults__ or None, f.__kwdefaults__ or None, cells, names,
+                        f.__doc__, getattr(f, '__annotations__', None) or None, f.__dict__ or None)
             try:
                 return v.__code__ == t.__code__ and bool(state(v) == state(t))
             except Exception: # pragma: no cover
