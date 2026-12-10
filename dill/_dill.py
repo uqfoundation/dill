@@ -84,7 +84,7 @@ import gc
 # import zlib
 import abc
 import dataclasses
-from weakref import ReferenceType, ProxyType, CallableProxyType, KeyedRef
+from weakref import ReferenceType, ProxyType, CallableProxyType, KeyedRef, WeakSet
 from collections import OrderedDict
 import _collections
 from enum import Enum, EnumMeta
@@ -1013,10 +1013,81 @@ def _create_dtypemeta(scalar_type):
 def _create_namedtuple(name, fieldnames, modulename, defaults=None):
     class_ = _import_module(modulename + '.' + name, safe=True)
     if class_ is not None:
+        try:
+            _rebuilt_namedtuples.discard(class_)
+        except TypeError: # pragma: no cover (unhashable metaclass)
+            pass
         return class_
     import collections
     t = collections.namedtuple(name, fieldnames, defaults=defaults, module=modulename)
+    _rebuilt_namedtuples.add(t)
     return t
+
+# namedtuples built by _create_namedtuple that still need their saved extras
+_rebuilt_namedtuples = WeakSet()
+
+def _restore_namedtuple_attrs(cls, attrs):
+    # only touch a class that _create_namedtuple has just built, never one
+    # that it found by name and returned as-is
+    try:
+        rebuilt = cls in _rebuilt_namedtuples
+    except TypeError: # pragma: no cover (unhashable metaclass)
+        rebuilt = False
+    if rebuilt:
+        for k, v in attrs.items():
+            setattr(cls, k, v)
+
+def _namedtuple_extras(cls):
+    """get the class attributes of a namedtuple that would be lost when it
+    is rebuilt with collections.namedtuple in _create_namedtuple"""
+    import collections
+    defaults = [cls._field_defaults[f] for f in cls._fields if f in cls._field_defaults]
+    try:
+        template = collections.namedtuple(cls.__name__, cls._fields, defaults=defaults or None, module=cls.__module__).__dict__
+    except Exception: # pragma: no cover
+        return {}
+    missing = object()
+    def same(v, t):
+        if v is t:
+            return True
+        if type(v) is not type(t):
+            return False
+        if isinstance(v, (staticmethod, classmethod)):
+            v, t = v.__func__, t.__func__
+        if isinstance(v, FunctionType) and isinstance(t, FunctionType):
+            # generated methods differ only in their captured state
+            def state(f):
+                cells = []
+                for c in f.__closure__ or ():
+                    try:
+                        cells.append(c.cell_contents)
+                    except ValueError: # pragma: no cover (empty cell)
+                        cells.append(missing)
+                names = dict((n, f.__globals__.get(n, missing)) for n in f.__code__.co_names)
+                return (f.__defaults__ or None, f.__kwdefaults__ or None, cells, names)
+            try:
+                return v.__code__ == t.__code__ and bool(state(v) == state(t))
+            except Exception: # pragma: no cover
+                return False
+        if isinstance(v, property): # fields are properties on PyPy
+            return v.__doc__ == t.__doc__ and same(v.fget, t.fget) \
+                and v.fset is t.fset and v.fdel is t.fdel
+        if type(v) is itemgetter:
+            return v.__reduce__() == t.__reduce__()
+        if type(v) is getattr(_collections, '_tuplegetter', None):
+            return v.__reduce__() == t.__reduce__()
+        try:
+            return bool(v == t)
+        except Exception: # pragma: no cover
+            return False
+    extras = {}
+    for k, v in cls.__dict__.items():
+        if k in ('__module__', '__qualname__', '__firstlineno__',
+                 '__static_attributes__', '__classdictcell__'):
+            continue
+        if not same(v, template.get(k, missing)):
+            extras[k] = v
+    return extras
 
 def _create_capsule(pointer, name, context, destructor):
     attr_found = False
@@ -1938,6 +2009,24 @@ def save_type(pickler, obj, postproc_list=None):
             if postproc_list is None:
                 postproc_list = []
             postproc_list.append((setattr, (obj, '__qualname__', obj_name)))
+
+        if not _locate_function(obj, pickler):
+            # _create_namedtuple may rebuild the class with namedtuple, so
+            # save what namedtuple does not generate itself (methods and
+            # docstrings of typing.NamedTuple classes, field docs, etc.)
+            extras = _namedtuple_extras(obj)
+            if extras:
+                if postproc_list is None:
+                    postproc_list = []
+                # restore methods and descriptors (e.g. a custom __new__)
+                # before other attributes, which may be instances of the class
+                # (postproc steps are applied in reverse order)
+                methods = dict((k, v) for k, v in extras.items() if hasattr(type(v), '__get__'))
+                others = dict((k, v) for k, v in extras.items() if k not in methods)
+                if others:
+                    postproc_list.append((_restore_namedtuple_attrs, (obj, others)))
+                if methods:
+                    postproc_list.append((_restore_namedtuple_attrs, (obj, methods)))
 
         if not obj._field_defaults:
             _save_with_postproc(pickler, (_create_namedtuple, (obj.__name__, obj._fields, obj.__module__)), obj=obj, postproc_list=postproc_list)
