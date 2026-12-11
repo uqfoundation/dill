@@ -2127,8 +2127,8 @@ def save_function(pickler, obj):
                 globs_copy = getattr(pickler, '_main', _original_main).__dict__
                 globs = globs_copy
             # If the globals is a module __dict__, do not save it in the pickle.
-            elif globs_copy is not None and obj.__module__ is not None and \
-                    getattr(_import_module(obj.__module__, True), '__dict__', None) is globs_copy:
+            elif globs_copy is not None and isinstance(globs_copy.get('__name__'), str) and \
+                    getattr(_import_module(globs_copy['__name__'], True), '__dict__', None) is globs_copy:
                 globs = globs_copy
             else:
                 globs = {'__name__': obj.__module__}
