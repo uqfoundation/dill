@@ -604,6 +604,9 @@ def _load_type(name):
 def _create_type(typeobj, *args):
     return typeobj(*args)
 
+def _create_type_with_keywords(typeobj, name, bases, namespace, keywords):
+    return typeobj(name, bases, namespace, **keywords)
+
 def _create_function(fcode, fglobals, fname=None, fdefaults=None,
                      fclosure=None, fdict=None, fkwdefaults=None):
     # same as FunctionType, but enable passing __dict__ to new function,
@@ -1985,6 +1988,16 @@ def save_type(pickler, obj, postproc_list=None):
            #print (_dict)
            #print ("%s\n%s" % (type(obj), obj.__name__))
            #print ("%s\n%s" % (obj.__bases__, obj.__dict__))
+            # Class-statement keywords are not retained by Python. Only use
+            # explicit metadata owned by this class, never an inherited mapping.
+            class_keywords = obj.__dict__.get('__dill_class_kwargs__', {})
+            if not isinstance(class_keywords, dict) or not all(
+                    isinstance(key, str) for key in class_keywords):
+                raise TypeError('__dill_class_kwargs__ must be a dict with string keys')
+            if 'metaclass' in class_keywords:
+                raise ValueError('__dill_class_kwargs__ must not override metaclass')
+            class_keywords = class_keywords.copy()
+
             slots = _dict.get('__slots__', ())
             if type(slots) == str:
                 # __slots__ accepts a single string
@@ -2007,14 +2020,19 @@ def save_type(pickler, obj, postproc_list=None):
                 postproc_list.append((setattr, (obj, '__qualname__', qualname)))
 
             if not hasattr(obj, '__orig_bases__'):
-                _save_with_postproc(pickler, (_create_type, (
-                    type(obj), obj.__name__, obj.__bases__, _dict
-                )), obj=obj, postproc_list=postproc_list)
+                if class_keywords:
+                    reduction = (_create_type_with_keywords, (
+                        type(obj), obj.__name__, obj.__bases__, _dict, class_keywords
+                    ))
+                else:
+                    reduction = (_create_type, (
+                        type(obj), obj.__name__, obj.__bases__, _dict
+                    ))
+                _save_with_postproc(pickler, reduction, obj=obj,
+                                    postproc_list=postproc_list)
             else:
                 # This case will always work, but might be overkill.
-                _metadict = {
-                    'metaclass': type(obj)
-                }
+                _metadict = dict(class_keywords, metaclass=type(obj))
 
                 if _dict:
                     _dict_update = PartialType(_setitems, source=_dict)
