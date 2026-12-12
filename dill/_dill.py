@@ -1845,9 +1845,11 @@ def save_module(pickler, obj):
         pickler.save_reduce(_import_module, (obj.__name__,), obj=obj)
         logger.trace(pickler, "# M1")
     else:
-        builtin_mod = _is_builtin_module(obj)
         is_session_main = is_dill(pickler, child=True) and obj is pickler._main
-        if (obj.__name__ not in ("builtins", "dill", "dill._dill") and not builtin_mod
+        # check the name first: _is_builtin_module is costly and its result is
+        # unused for the modules that are always pickled by reference
+        if (obj.__name__ not in ("builtins", "dill", "dill._dill")
+                and not _is_builtin_module(obj)
                 or is_session_main):
             logger.trace(pickler, "M1: %s", obj)
             # Hack for handling module-type objects in load_module().
