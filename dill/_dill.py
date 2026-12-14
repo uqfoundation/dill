@@ -2302,9 +2302,13 @@ def pickles(obj,exact=False,safe=False,**kwds):
         exceptions = (TypeError, AssertionError, NotImplementedError, PicklingError, UnpicklingError)
     try:
         pik = copy(obj, **kwds)
+        if type(obj) is type(pik) is NumpyArrayType:
+            if not exact:
+                return True
+            from numpy import array_equal
+            return array_equal(pik, obj)
         #FIXME: should check types match first, then check content if "exact"
         try:
-            #FIXME: should be "(pik == obj).all()" for numpy comparison, though that'll fail if shapes differ
             result = bool(pik.all() == obj.all())
         except (AttributeError, TypeError):
             with warnings.catch_warnings():
