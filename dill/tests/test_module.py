@@ -78,7 +78,28 @@ def test_module_is_none():
     assert dill.copy(obj)(3) == obj(3)
 
 
+def test_no_builtin_check_for_dill_modules():
+    import dill._dill as _dill
+    seen = []
+    original = _dill._is_builtin_module
+    def spy(module):
+        seen.append(module.__name__)
+        return original(module)
+    _dill._is_builtin_module = spy
+    try:
+        def outer(a):
+            def inner(b):
+                return a + b
+            return inner
+        pik = dill.dumps(outer(1))
+    finally:
+        _dill._is_builtin_module = original
+    assert 'dill._dill' not in seen
+    assert dill.loads(pik)(2) == 3
+
+
 if __name__ == '__main__':
     test_attributes()
     test_diff_attributes()
     test_module_is_none()
+    test_no_builtin_check_for_dill_modules()
