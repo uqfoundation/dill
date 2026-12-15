@@ -92,12 +92,28 @@ def test_large_object(verbose=None):
 
 def test_check_output():
     import subprocess
+    from unittest.mock import patch
 
+    run = subprocess.run
     for verbose in (False, True):
-        code = "import dill; dill.check('quiet-check-marker', verbose=%r)" % verbose
-        output = subprocess.check_output([sys.executable, '-c', code], text=True)
-        assert output.splitlines() == (
-            ['quiet-check-marker', 'SUCCESS'] if verbose else []
+        results = []
+
+        def capture_run(*args, **kwds):
+            result = run(*args, stdout=subprocess.PIPE, **kwds)
+            results.append(result)
+            return result
+
+        with capture('stdout') as output:
+            with patch('subprocess.run', side_effect=capture_run):
+                check('quiet-check-marker', verbose=verbose)
+
+        assert len(results) == 1
+        assert results[0].returncode == 0
+        assert results[0].stdout.splitlines() == (
+            [b'quiet-check-marker'] if verbose else []
+        )
+        assert output.getvalue().splitlines() == (
+            ['SUCCESS'] if verbose else []
         )
 
 
