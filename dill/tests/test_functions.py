@@ -135,7 +135,45 @@ def test_code_object():
         except Exception as error:
             raise Exception("failed to construct code object with format version {}".format(version)) from error
 
+
+def test_wrapped_nested_function_globals_by_reference():
+    import sys
+    import threading
+    import types
+
+    mod_name = '_dill_test_deco_issue_870'
+    deco_mod = types.ModuleType(mod_name)
+    deco_mod.CALLS = []
+    deco_mod.state = threading.local()
+    exec(
+        'import functools\n'
+        'def deco(fun):\n'
+        '    @functools.wraps(fun)\n'
+        '    def wrapper(*args, **kwargs):\n'
+        '        CALLS.append(fun.__name__)\n'
+        '        return fun(*args, **kwargs)\n'
+        '    return wrapper\n',
+        deco_mod.__dict__,
+    )
+    sys.modules[mod_name] = deco_mod
+    try:
+        def make():
+            @deco_mod.deco
+            def f(x):
+                return x + 1
+            return f
+
+        g = dill.loads(dill.dumps(make(), recurse=False))
+        assert g(1) == 2
+        assert g.__globals__ is deco_mod.__dict__
+        assert deco_mod.CALLS == ['f']
+        assert g.__module__ == __name__
+    finally:
+        sys.modules.pop(mod_name, None)
+
+
 if __name__ == '__main__':
     test_functions()
     test_issue_510()
     test_code_object()
+    test_wrapped_nested_function_globals_by_reference()
