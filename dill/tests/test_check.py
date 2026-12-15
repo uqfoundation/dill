@@ -66,18 +66,16 @@ def test_python_path_with_spaces():
         (Path(site_packages) / 'dill-test.pth').write_text(
             str(Path(dill.__file__).resolve().parent.parent) + '\n', encoding='utf-8'
         )
-        with capture('stdout') as output:
-            check(f, python=str(executable), verbose=True)
-        assert 'SUCCESS' in output.getvalue()
-        assert 'LOAD FAILED' not in output.getvalue()
+        code = "import dill; dill.check(lambda x: x**2, python=%r, verbose=True)" % str(executable)
+        output = subprocess.check_output([sys.executable, '-c', code], text=True)
+        assert 'SUCCESS' in output
+        assert 'LOAD FAILED' not in output
 
 
 class _Big(object):
-    # Pickles to a large payload (enough to have exceeded the OS's
+    # Pickles to a payload large enough to have exceeded the OS's
     # command-line argument length limit under the old embed-in-argv
-    # approach), but prints as a single short line: check()'s child
-    # process unconditionally prints the unpickled object, so a large
-    # __repr__/__str__ here would flood the test suite's output.
+    # approach.
     def __init__(self, n):
         self.data = list(range(n))
 
@@ -90,6 +88,35 @@ def test_large_object(verbose=None):
     # a "-c" command string: a large enough object used to exceed the OS's
     # command-line argument length limit instead of being piped over stdin.
     raise_check(_Big(200000), verbose=verbose)
+
+
+def test_check_output():
+    import subprocess
+
+    for verbose in (False, True):
+        code = "import dill; dill.check('quiet-check-marker', verbose=%r)" % verbose
+        output = subprocess.check_output([sys.executable, '-c', code], text=True)
+        assert output.splitlines() == (
+            ['quiet-check-marker', 'SUCCESS'] if verbose else []
+        )
+
+
+def test_quiet_check_loads_object():
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / 'loaded'
+        code = (
+            "import dill; from pathlib import Path; "
+            "obj = type('Marker', (), {'__reduce__': lambda self: "
+            "(Path(%r).write_text, ('loaded',))})(); "
+            "dill.check(obj, verbose=False)"
+        ) % str(path)
+        output = subprocess.check_output([sys.executable, '-c', code], text=True)
+        assert path.read_text() == 'loaded'
+        assert output == ''
 
 
 #TODO: test incompatible versions
@@ -105,3 +132,5 @@ if __name__ == '__main__':
     test_python()
     test_python_path_with_spaces()
     test_large_object()
+    test_check_output()
+    test_quiet_check_loads_object()
