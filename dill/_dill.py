@@ -2153,7 +2153,8 @@ def save_function(pickler, obj):
             fattr = getattr(obj, fattrname, None)
             if fattr is not None:
                 state_dict[fattrname] = fattr
-        if obj.__qualname__ != obj.__name__:
+        if obj.__qualname__ != obj.__name__ or \
+                obj.__qualname__ != getattr(obj.__code__, 'co_qualname', getattr(obj.__code__, 'co_name', None)):
             state_dict['__qualname__'] = obj.__qualname__
         if '__name__' not in globs or obj.__module__ != globs['__name__']:
             state_dict['__module__'] = obj.__module__
