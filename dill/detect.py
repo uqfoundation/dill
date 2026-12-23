@@ -165,12 +165,31 @@ def referredglobals(func, recurse=True, builtin=False):
     """get the names of objects in the global scope referred to by func"""
     return globalvars(func, recurse, builtin).keys()
 
-def globalvars(func, recurse=True, builtin=False):
+def globalvars(func, recurse=True, builtin=False, _memo=None):
     """get objects defined in global scope that are referred to by func
 
     return a dict of {name:object}"""
     if ismethod(func): func = func.__func__
     if isfunction(func):
+        if _memo is None:
+            # functions can refer to each other, so a walk may use a result that
+            # is not complete yet: walk again until the results stop growing
+            last = {}
+            while True:
+                found, cycles = {}, []
+                result = globalvars(func, recurse, builtin, (found, last, cycles))
+                if not cycles or all(len(found[i]) == len(last.get(i, ()))
+                                     for i in found):
+                    return result
+                last = found
+        found, last, cycles = _memo
+        func_id = id(func)
+        if func_id in found:
+            if found[func_id] is None: # in progress, so this is a cycle
+                cycles.append(func_id)
+                return last.get(func_id, {})
+            return found[func_id]
+        found[func_id] = None
         globs = vars(getmodule(sum)).copy() if builtin else {}
         # get references from within closure
         orig_func, func = func, set()
@@ -180,7 +199,7 @@ def globalvars(func, recurse=True, builtin=False):
             except ValueError: # cell is empty
                 pass
             else:
-                _vars = globalvars(cell_contents, recurse, builtin) or {}
+                _vars = globalvars(cell_contents, recurse, builtin, _memo) or {}
                 func.update(_vars) #XXX: (above) be wary of infinite recursion?
                 globs.update(_vars)
         # get globals
@@ -196,7 +215,10 @@ def globalvars(func, recurse=True, builtin=False):
                 if nested_func is orig_func:
                    #func.remove(key) if key in func else None
                     continue  #XXX: globalvars(func, False)?
-                func.update(globalvars(nested_func, True, builtin))
+                func.update(globalvars(nested_func, True, builtin, _memo))
+        result = dict((name,globs[name]) for name in func if name in globs)
+        found[func_id] = dict(last.get(func_id, {}), **result)
+        return found[func_id]
     elif iscode(func):
         globs = vars(getmodule(sum)).copy() if builtin else {}
        #globs.update(globals())
@@ -211,7 +233,7 @@ def globalvars(func, recurse=True, builtin=False):
                    #func.remove(key) if key in func else None
                     continue  #XXX: globalvars(func, False)?
                 nested_func = globs.get(key)
-                func.update(globalvars(nested_func, True, builtin))
+                func.update(globalvars(nested_func, True, builtin, _memo))
     else:
         return {}
     #NOTE: if name not in __globals__, then we skip it...
