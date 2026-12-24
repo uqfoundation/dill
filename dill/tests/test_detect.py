@@ -128,6 +128,53 @@ def test_globals():
     #assert set(res) == set(['True'])
 
 
+def test_globals_cycle():
+    import types
+    def ping(): return pong()
+    def pong(): return ping()
+    assert set(globalvars(ping)) == set()  # closures, not globals
+
+    # A calls B in another module and C in its own, B also calls C
+    first, second = types.ModuleType('first'), types.ModuleType('second')
+    exec("g = 5\ndef C(): return g\ndef A(): return B() + C()", first.__dict__)
+    exec("def B(): return C()", second.__dict__)
+    first.B, second.C = second.B, first.C
+    assert set(globalvars(first.A)) == {'B', 'C', 'g'}
+
+    exec("def even(): return odd()\ndef odd(): return even()", first.__dict__)
+    assert set(globalvars(first.even)) == {'even', 'odd'}
+
+
+def test_globals_cycle_across_modules():
+    # each function is in its own module or behind a decorator of another one,
+    # and calls three others: the walk must not repeat per path
+    import types
+    deco = types.ModuleType('deco')
+    exec("def traced(f):\n    def wrapper(x): return f(x)\n    return wrapper",
+         deco.__dict__)
+    size = 24
+    names = ['f%d' % i for i in range(size)]
+    def calls(i):
+        return [names[(i + k) % size] for k in (1, 3, 5)]
+    def source(i):
+        refs = ','.join(name + '(x)' for name in calls(i))
+        return 'def %s(x): return (%s)' % (names[i], refs)
+
+    modules = [types.ModuleType(name) for name in names]
+    for i, module in enumerate(modules):
+        exec(source(i), module.__dict__)
+    for i, module in enumerate(modules):
+        # names of callees reach the result only if the caller has them too
+        for name, other in zip(names, modules):
+            module.__dict__[name] = other.__dict__[name]
+    assert set(globalvars(modules[0].f0)) == set(names)
+
+    shared = types.ModuleType('shared')
+    shared.traced = deco.traced
+    exec('\n'.join('@traced\n' + source(i) for i in range(size)), shared.__dict__)
+    assert set(globalvars(shared.f0)) == set(names)
+
+
 def test_nestedglobals_recurse():
     def outer():
         a
@@ -213,6 +260,8 @@ if __name__ == '__main__':
     test_parents_ignore()
     test_children_ignore()
     test_globals()
+    test_globals_cycle()
+    test_globals_cycle_across_modules()
     test_nestedglobals_recurse()
     test_getstate()
     test_deleted()
