@@ -125,10 +125,6 @@ class WithMissing(enum.Enum):
     def _missing_(cls, value):
         return cls.A
 
-class Keeping(enum.Flag, boundary=enum.KEEP):
-    X = 1
-    Y = 2
-
 def test_enum_own_new_not_run_again():
     _TransformingNew = dill.loads(dill.dumps(TransformingNew))
     assert [m._value_ for m in _TransformingNew] == [10, 20]
@@ -142,9 +138,13 @@ def test_enum_missing_and_flag_boundary_kept():
     _WithMissing = dill.loads(dill.dumps(WithMissing))
     assert _WithMissing(99) is _WithMissing.A
 
-    _Keeping = dill.loads(dill.dumps(Keeping))
-    assert _Keeping._boundary_ == enum.KEEP
-    assert _Keeping(0) is _Keeping(0)
+    if sys.version_info >= (3, 11):
+        class Keeping(enum.Flag, boundary=enum.KEEP):
+            X = 1
+            Y = 2
+        _Keeping = dill.loads(dill.dumps(Keeping))
+        assert _Keeping._boundary_ == enum.KEEP
+        assert _Keeping(0) is _Keeping(0)
 
 def test_enum_members():
     member = dill.loads(dill.dumps(Color.RED))
