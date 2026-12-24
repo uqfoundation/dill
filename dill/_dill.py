@@ -614,31 +614,74 @@ def _load_type(name):
 def _create_type(typeobj, *args):
     return typeobj(*args)
 
+_ENUM_MACHINERY = frozenset({
+    '__new__', '_new_member_', '_use_args_',
+    '_member_names_', '_member_map_', '_value2member_map_',
+    '_hashable_values_', '_unhashable_values_', '_unhashable_values_map_',
+    '_member_type_', '_value_repr_', '_inverted_', '_flag_mask_',
+    '_all_bits_', '_singles_mask_',
+})
+
+
 def _create_enum(metatype, name, bases, members, attrs):
-    """build an enum class from its raw member values
+    """build an enum class from its saved member state
 
     The enum metaclass builds its members through a prepared namespace
     (e.g. `enum._EnumDict`), which a pickled plain `dict` snapshot cannot
     provide. Instead of replaying the introspection-heavy class dict, seed
-    the metaclass' own namespace with the user definitions and the raw
-    member values, and let the metaclass machinery rebuild its internals.
+    the metaclass' own namespace with the user definitions and the members'
+    saved values, and let the metaclass machinery rebuild its internals.
+
+    The members are created from their saved `_value_` with the default
+    `__new__`, never through the user's `__new__`: that one already ran when
+    the class was defined, so calling it again would transform the value a
+    second time (or fail when it takes more arguments than the value). The
+    user `__new__` and any extra per-member attributes are put back after.
     """
     namespace = metatype.__prepare__(name, bases)
+    # `boundary=` is a keyword of the Flag metaclass call, not a class body name
+    boundary = attrs.pop('_boundary_', None)
+    user_new = attrs.pop('__new_member__', None)
+    user_init = attrs.pop('__init__', None)
     for key, value in attrs.items():
-        # the metaclass stashes a user-defined `__new__` as `__new_member__`
-        # when it builds the class (py3.10 through py3.13), so undo the rename
-        # before seeding. The sunder `_new_member_` stash is machinery the
-        # metaclass recomputes while rebuilding (on plain enums it holds
-        # `object.__new__`); it must NOT be re-seeded as a user `__new__` --
-        # on pypy a wrapped machinery value defeats the `is` checks in
-        # `EnumType._find_new_`, turning on the unpacking path for members
-        # that take no arguments.
-        if key == '__new_member__':
-            key = '__new__'
         namespace[key] = value
-    for key, value in members.items():
+    # the members are built from their saved values, so the user's `__init__`
+    # (which expects the original definition arguments) must not run again
+    namespace['__init__'] = _enum_placeholder_init
+    for key, (value, _state) in members.items():
         namespace[key] = value
-    return metatype(name, bases, namespace)
+    # when the user has a `__new__` (or a base class carries one), keep the
+    # metaclass from finding it: `_find_new_` takes the first `__new__` in the
+    # class body, so seeding the plain mixin `__new__` makes the saved values
+    # reach the members untouched
+    if user_new is not None or any('__new_member__' in base.__dict__
+                                   for base in bases):
+        member_type, _first_enum = metatype._get_mixins_(name, bases)
+        namespace['__new__'] = member_type.__new__
+    if boundary is None:
+        cls = metatype(name, bases, namespace)
+    else:
+        cls = metatype(name, bases, namespace, boundary=boundary)
+    for key, (_value, state) in members.items():
+        member = cls._member_map_.get(key)
+        if member is not None and state:
+            member.__dict__.update(state)
+    if user_new is None:
+        cls._new_member_ = object.__new__
+        if '__new_member__' in cls.__dict__:
+            delattr(cls, '__new_member__')
+    else:
+        cls.__new_member__ = user_new
+        cls._new_member_ = user_new
+    if user_init is None:
+        delattr(cls, '__init__')
+    else:
+        cls.__init__ = user_init
+    return cls
+
+
+def _enum_placeholder_init(self, *args, **kwargs):
+    """stand-in `__init__` while an enum class is rebuilt from saved values"""
 
 def _create_function(fcode, fglobals, fname=None, fdefaults=None,
                      fclosure=None, fdict=None, fkwdefaults=None):
@@ -2023,16 +2066,16 @@ def save_type(pickler, obj, postproc_list=None):
             # raw member values instead (issues #250, #697).
             if isinstance(obj, EnumMeta) and obj.__bases__ \
             and not hasattr(obj, '__orig_bases__'):
-                members = {name: member._value_
-                           for name, member in obj._member_map_.items()}
+                members = {
+                    name: (member._value_,
+                           {k: v for k, v in member.__dict__.items()
+                            if k not in ('_name_', '_value_', '_sort_order_',
+                                         '__objclass__')})
+                    for name, member in obj._member_map_.items()}
                 _sentinel = object()
                 attrs = {key: value for key, value in obj.__dict__.items()
                          if key not in members
-                         # skip `_sunder_` machinery attributes, but keep the
-                         # user's `__new__`, which the metaclass stashes as
-                         # `__new_member__` (py3.10 through py3.13)
-                         and not (key.startswith('_') and key.endswith('_')
-                                  and not key.startswith('__'))
+                         and key not in _ENUM_MACHINERY
                          and key not in ('__weakref__', '__dict__')
                          # skip defaults inherited from any base
                          and not any(getattr(base, key, _sentinel) is value

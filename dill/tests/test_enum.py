@@ -98,6 +98,54 @@ def test_enum_classes():
     assert _MultiArg.P._value_ == (1, 2)
     assert _MultiArg.P.xy == 2
 
+class TransformingNew(enum.Enum):
+    A = 1
+    B = 2
+    def __new__(cls, value):
+        obj = object.__new__(cls)
+        obj._value_ = value * 10
+        return obj
+
+class AutoCounting(enum.Enum):
+    def __new__(cls):
+        value = len(cls.__members__) + 1
+        obj = object.__new__(cls)
+        obj._value_ = value
+        return obj
+    def __init__(self):
+        pass
+
+class Numbered(AutoCounting):
+    RED = ()
+    GREEN = ()
+
+class WithMissing(enum.Enum):
+    A = 1
+    @classmethod
+    def _missing_(cls, value):
+        return cls.A
+
+class Keeping(enum.Flag, boundary=enum.KEEP):
+    X = 1
+    Y = 2
+
+def test_enum_own_new_not_run_again():
+    _TransformingNew = dill.loads(dill.dumps(TransformingNew))
+    assert [m._value_ for m in _TransformingNew] == [10, 20]
+    assert _TransformingNew.A is _TransformingNew(10)
+
+    _Numbered = dill.loads(dill.dumps(Numbered))
+    assert [m._value_ for m in _Numbered] == [1, 2]
+    assert [m.name for m in _Numbered] == ['RED', 'GREEN']
+
+def test_enum_missing_and_flag_boundary_kept():
+    _WithMissing = dill.loads(dill.dumps(WithMissing))
+    assert _WithMissing(99) is _WithMissing.A
+
+    _Keeping = dill.loads(dill.dumps(Keeping))
+    assert _Keeping._boundary_ == enum.KEEP
+    assert _Keeping(0) is _Keeping(0)
+
 def test_enum_members():
     member = dill.loads(dill.dumps(Color.RED))
     assert member._name_ == 'RED'
@@ -125,6 +173,8 @@ def test_str_enum():
 
 if __name__ == '__main__':
     test_enum_classes()
+    test_enum_own_new_not_run_again()
+    test_enum_missing_and_flag_boundary_kept()
     test_enum_members()
     test_functional_enum()
     test_str_enum()
