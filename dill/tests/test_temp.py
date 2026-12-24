@@ -156,6 +156,15 @@ def test_buffer_unpickle_errors():
     assert loadIO(legacy, errors='replace') == '\ufffd'
 
 
+def test_values_without_alias():
+    for value in [5, 'abc', [1, 2, 3], {'a': 1}, None]:
+        with dumpIO_source(value) as buffer:
+            assert loadIO_source(buffer) == value
+        if not WINDOWS:  #see: https://bugs.python.org/issue14243
+            with dump_source(value) as pyfile:
+                assert load_source(pyfile) == value
+
+
 ### now testing the objects ###
 f = lambda x: x**2
 def g(x): return f(x) - x
@@ -220,6 +229,7 @@ if __name__ == '__main__':
     test_buffer_pickle_protocol()
     test_buffer_unpickle_encoding()
     test_buffer_unpickle_errors()
+    test_values_without_alias()
     test_two_arg_functions()
     test_one_arg_functions()
     test_the_rest()
