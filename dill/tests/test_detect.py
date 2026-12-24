@@ -140,6 +140,18 @@ def test_nestedglobals_recurse():
     assert set(nestedglobals(outer)) == {'a', 'b', 'c'}
 
 
+def test_nestedglobals_class_body():
+    def f():
+        class A:
+            x = a
+            def method(self, y=b): return y
+            @c
+            def decorated(self): pass
+
+    assert set(nestedglobals(f)) == {'a', 'b', 'c'}
+    assert globalvars(f) == dict(a=1, b=2, c=3)
+
+
 #98 dill ignores __getstate__ in interactive lambdas
 bar = [0]
 
@@ -214,6 +226,7 @@ if __name__ == '__main__':
     test_children_ignore()
     test_globals()
     test_nestedglobals_recurse()
+    test_nestedglobals_class_body()
     test_getstate()
     test_deleted()
     test_lambdify()
