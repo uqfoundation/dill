@@ -13,7 +13,7 @@ import tempfile
 
 import dill
 from dill import detect
-from dill.logger import stderr_handler, adapter as logger
+from dill.logger import TraceFormatter, stderr_handler, adapter as logger
 
 try:
     from StringIO import StringIO
@@ -121,6 +121,42 @@ def test_trace_redirect_exit_order():
             assert f.read() == 'second-only\n'
 
 
+def test_trace_formatter_size_units():
+    formatter = TraceFormatter("%(prefix)s%(message)s%(suffix)s")
+    cases = [
+        (None, ""),
+        (0, ""),
+        (1, " [1 B]"),
+        (1023, " [1023 B]"),
+        (1024, " [1 KiB]"),
+        (2048, " [2 KiB]"),
+        (1024**2 - 1, " [1023 KiB]"),
+        (1024**2, " [1 MiB]"),
+        (1024**3, " [1 GiB]"),
+        (1024**4, " [1 TiB]"),
+        (1024**5 - 1, " [1023 TiB]"),
+        (1024**5, " [1 PiB]"),
+        (1024**6, " [1024 PiB]"),
+    ]
+    for raw_size, expected_suffix in cases:
+        record = logging.LogRecord("dill", logging.INFO, "", 0, "# D2", (), None)
+        record.depth = 1
+        record.size = raw_size
+        formatted = formatter.format(record)
+        assert formatted.endswith("# D2" + expected_suffix), (
+            "size=%r formatted as %r" % (raw_size, formatted)
+        )
+
+
+def test_trace_dump_size_units():
+    with StringIO() as buffer:
+        with detect.trace(buffer):
+            dill.dumps({'data': b'x' * 2048})
+        output = buffer.getvalue()
+    assert "[2 KiB]" in output
+    assert "[2 MiB]" not in output
+
+
 if __name__ == '__main__':
     logger.removeHandler(stderr_handler)
     test_logging(should_trace=False)
@@ -139,3 +175,5 @@ if __name__ == '__main__':
     test_trace_file_permissions()
     test_nested_trace_redirects()
     test_trace_redirect_exit_order()
+    test_trace_formatter_size_units()
+    test_trace_dump_size_units()
