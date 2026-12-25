@@ -146,6 +146,100 @@ def test_namedtuple():
 
     assert type(dill.copy(A()(8))).__qualname__ == type(A()(8)).__qualname__
 
+def test_namedtuple_class_attributes():
+    from typing import NamedTuple
+
+    def make_point():
+        class Point(NamedTuple):
+            '''a point'''
+            x: int
+            y: int = 0
+            def norm(self):
+                return abs(self.x) + abs(self.y)
+            def __repr__(self):
+                return 'P(%s, %s)' % self
+            @property
+            def swapped(self):
+                return type(self)(self.y, self.x)
+            @classmethod
+            def origin(cls):
+                return cls(0)
+        return Point
+
+    Point = make_point()
+    P = dill.copy(Point)
+    assert P is not Point
+    assert P(3, -4).norm() == 7
+    assert repr(P(1, 2)) == 'P(1, 2)'
+    assert P(1, 2).swapped == (2, 1) and type(P(1, 2).swapped) is P
+    assert P.origin() == (0, 0)
+    assert P.__doc__ == 'a point'
+    assert P.__annotations__ == {'x': int, 'y': int}
+    assert P._field_defaults == {'y': 0}
+    p = dill.copy(Point(5))
+    assert p.norm() == 5 and repr(p) == 'P(5, 0)'
+
+    def make_pair():
+        Pair = namedtuple('Pair', ['a', 'b'])
+        Pair.__doc__ = 'a pair'
+        Pair.a.__doc__ = 'first item'
+        Pair.total = lambda self: self.a + self.b
+        return Pair
+
+    def make_relabeled():
+        Pair = namedtuple('Pair', ['a', 'b'])
+        Pair._replace = namedtuple('Other', ['c', 'd'])._replace
+        return Pair
+
+    Relabeled = dill.copy(make_relabeled())
+    assert Relabeled(1, 2)._replace(c=3) == (3, 2)
+
+    def make_documented():
+        Doc = namedtuple('Doc', ['a'])
+        Doc._asdict.__doc__ = 'custom'
+        return Doc
+
+    assert dill.copy(make_documented())._asdict.__doc__ == 'custom'
+
+    def make_single():
+        Single = namedtuple('Single', ['x', 'y'])
+        Single.__new__ = staticmethod(lambda cls, x: tuple.__new__(cls, (x, x)))
+        Single.__getnewargs__ = lambda self: (self.x,)
+        Single.one = Single(1)
+        return Single
+
+    for protocol in range(dill.HIGHEST_PROTOCOL + 1):
+        Single = dill.loads(dill.dumps(make_single(), protocol=protocol))
+        assert Single(2) == (2, 2) and Single.one == (1, 1)
+        assert type(Single.one) is Single
+
+    Pair = dill.copy(make_pair())
+    assert Pair.__doc__ == 'a pair'
+    assert Pair.a.__doc__ == 'first item'
+    assert Pair(1, 2).total() == 3
+
+    # a namedtuple that is found by name at load time is returned as-is
+    # and keeps its own attributes
+    norm = Point.__dict__['norm']
+    globals()['Point'] = Point
+    try:
+        assert dill.copy(Point) is Point
+        assert Point.__dict__['norm'] is norm
+    finally:
+        del globals()['Point']
+
+    # ... even if dill itself rebuilt that class earlier
+    def make_plain():
+        return namedtuple('Point', ['x', 'y'], defaults=[0])
+    plain = dill.copy(make_plain())
+    attrs = dict(vars(plain))
+    globals()['Point'] = plain
+    try:
+        assert dill.copy(Point) is plain
+        assert dict(vars(plain)) == attrs
+    finally:
+        del globals()['Point']
+
 def test_dtype():
     try:
         import numpy as np
@@ -341,6 +435,7 @@ if __name__ == '__main__':
     test_class_objects()
     test_specialtypes()
     test_namedtuple()
+    test_namedtuple_class_attributes()
     test_dtype()
     test_nan()
     test_array_nested()
