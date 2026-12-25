@@ -231,14 +231,13 @@ from . import _shims
 from ._shims import Reduce, Getattr
 
 ### File modes
-#: Pickles the file handle, preserving mode. The position of the unpickled
-#: object is as for a new file handle.
+#: Reopens the named file in its original mode without storing its contents
+#: or restoring the saved position.
 HANDLE_FMODE = 0
-#: Pickles the file contents, creating a new file if on load the file does
-#: not exist. The position = min(pickled position, EOF) and mode is chosen
-#: as such that "best" preserves behavior of the original file.
+#: Uses the contents on disk at load time, avoiding truncation on reopening
+#: for writing. Restores the position, clamped to EOF by default.
 CONTENTS_FMODE = 1
-#: Pickles the entire file (handle and contents), preserving mode and position.
+#: Stores the file contents and restores them, the mode and the position.
 FILE_FMODE = 2
 
 ### Shorthands (modified from python2.5/lib/pickle.py)
@@ -279,12 +278,21 @@ def dumps(obj, protocol=None, byref=None, fmode=None, recurse=None, **kwds):#, s
     of attempting to store the entire global dictionary. This is needed for
     functions defined via *exec()*.
 
-    *fmode* (:const:`HANDLE_FMODE`, :const:`CONTENTS_FMODE`,
-    or :const:`FILE_FMODE`) indicates how file handles will be pickled.
-    For example, when pickling a data file handle for transfer to a remote
-    compute service, *FILE_FMODE* will include the file contents in the
-    pickle and cursor position so that a remote method can operate
-    transparently on an object with an open file handle.
+    *fmode* controls how named file handles are pickled and restored:
+
+    - :const:`HANDLE_FMODE` (0, the default) reopens the file in its original
+      mode, with the position of a newly opened file. No file contents are
+      stored in the pickle. Reopening in write mode can truncate the file.
+    - :const:`CONTENTS_FMODE` (1) uses the file contents available at load
+      time, without storing them in the pickle. Existing contents are not
+      truncated when reopening for writing. The saved position is restored,
+      clamped to the current end of the file by default.
+    - :const:`FILE_FMODE` (2) stores the contents of the file along with its
+      mode and position. Loading can recreate the file or overwrite existing
+      contents at the stored path.
+
+    Only *FILE_FMODE* transfers the file contents to a remote system.
+    The stored path must be usable there, with the appropriate permissions.
 
     Default values for keyword arguments can be set in :mod:`dill.settings`.
     """
