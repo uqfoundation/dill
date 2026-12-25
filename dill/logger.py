@@ -47,7 +47,6 @@ import codecs
 import contextlib
 import locale
 import logging
-import math
 import os
 from functools import partial
 from typing import TextIO, Union
@@ -202,9 +201,11 @@ class TraceFormatter(logging.Formatter):
             fields['prefix'] = prefix + " "
         if hasattr(record, 'size') and record.size is not None and record.size >= 1:
             # Show object size in human-readable form.
-            power = int(math.log(record.size, 2)) // 10
-            size = record.size >> power*10
-            fields['suffix'] = " [%d %sB]" % (size, "KMGTP"[power] + "i" if power else "")
+            prefixes = "KMGTP"
+            size = int(record.size)
+            power = min((size.bit_length() - 1) // 10, len(prefixes))
+            size >>= power*10
+            fields['suffix'] = " [%d %sB]" % (size, prefixes[power - 1] + "i" if power else "")
         vars(record).update(fields)
         return super().format(record)
 
