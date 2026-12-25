@@ -2361,7 +2361,9 @@ def check(obj, *args, **kwds):
     # Passing `python` as its own argv entry (instead of splitting a
     # formatted string) also avoids failing when the interpreter path itself
     # contains spaces.
-    code = "import sys, dill; print(dill.loads(sys.stdin.buffer.read(), ignore=%s))" % bool(ignore)
+    code = "import sys, dill; obj = dill.loads(sys.stdin.buffer.read(), ignore=%s)" % bool(ignore)
+    if verbose:
+        code += "; print(obj)"
     returncode = subprocess.run([python, "-c", code], input=_obj).returncode
     msg = "SUCCESS" if not returncode else "LOAD FAILED"
     if verbose:
