@@ -614,6 +614,14 @@ def _enclose(object, alias=''): #FIXME: needs alias to hold returned object
     return code
 
 
+def _load_instance(data, cls):
+    """Bind the restored instance to the class defined in the generated source."""
+    from dill import loads
+    obj = loads(data, ignore=True)
+    obj.__class__ = cls
+    return obj
+
+
 def dumpsource(object, alias='', new=False, enclose=True):
     """'dump to source', where the code includes a pickled object.
 
@@ -638,8 +646,7 @@ def dumpsource(object, alias='', new=False, enclose=True):
         code += pre + 'dill.loads(%s)\n' % pik
     else: #XXX: other cases where source code is needed???
         code += getsource(object.__class__, alias='', lstrip=True, force=True)
-        mod = repr(object.__module__) # should have a module (no builtins here)
-        code += pre + 'dill.loads(%s.replace(b%s,bytes(__name__,"UTF-8")))\n' % (pik,mod)
+        code += pre + 'dill.source._load_instance(%s, locals()[%r])\n' % (pik, object.__class__.__name__)
        #code += 'del %s' % object.__class__.__name__ #NOTE: kills any existing!
 
     if enclose:
