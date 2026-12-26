@@ -457,8 +457,18 @@ class Unpickler(StockUnpickler):
         if type(obj).__module__ == getattr(_main_module, '__name__', '__main__'):
             if not self._ignore:
                 # point obj class to main
-                try: obj.__class__ = getattr(self._main, type(obj).__name__)
-                except (AttributeError,TypeError): pass # defined in a file
+                try:
+                    if isinstance(obj, Enum):
+                        # enum members are singletons of their class, so
+                        # return the live member instead of re-pointing
+                        # `__class__` of the rebuilt member (a re-pointed
+                        # member is no longer identical to -- or equal to --
+                        # the live member)
+                        enum_class = getattr(self._main, type(obj).__name__)
+                        obj = enum_class[obj._name_]
+                    else:
+                        obj.__class__ = getattr(self._main, type(obj).__name__)
+                except (AttributeError, TypeError, KeyError): pass # defined in a file
        #_main_module.__dict__.update(obj.__dict__) #XXX: should update globals ?
         return obj
     load.__doc__ = StockUnpickler.load.__doc__
@@ -603,6 +613,75 @@ def _load_type(name):
 
 def _create_type(typeobj, *args):
     return typeobj(*args)
+
+_ENUM_MACHINERY = frozenset({
+    '__new__', '_new_member_', '_use_args_',
+    '_member_names_', '_member_map_', '_value2member_map_',
+    '_hashable_values_', '_unhashable_values_', '_unhashable_values_map_',
+    '_member_type_', '_value_repr_', '_inverted_', '_flag_mask_',
+    '_all_bits_', '_singles_mask_',
+})
+
+
+def _create_enum(metatype, name, bases, members, attrs):
+    """build an enum class from its saved member state
+
+    The enum metaclass builds its members through a prepared namespace
+    (e.g. `enum._EnumDict`), which a pickled plain `dict` snapshot cannot
+    provide. Instead of replaying the introspection-heavy class dict, seed
+    the metaclass' own namespace with the user definitions and the members'
+    saved values, and let the metaclass machinery rebuild its internals.
+
+    The members are created from their saved `_value_` with the default
+    `__new__`, never through the user's `__new__`: that one already ran when
+    the class was defined, so calling it again would transform the value a
+    second time (or fail when it takes more arguments than the value). The
+    user `__new__` and any extra per-member attributes are put back after.
+    """
+    namespace = metatype.__prepare__(name, bases)
+    # `boundary=` is a keyword of the Flag metaclass call, not a class body name
+    boundary = attrs.pop('_boundary_', None)
+    user_new = attrs.pop('__new_member__', None)
+    user_init = attrs.pop('__init__', None)
+    for key, value in attrs.items():
+        namespace[key] = value
+    # the members are built from their saved values, so the user's `__init__`
+    # (which expects the original definition arguments) must not run again
+    namespace['__init__'] = _enum_placeholder_init
+    for key, (value, _state) in members.items():
+        namespace[key] = value
+    # when the user has a `__new__` (or a base class carries one), keep the
+    # metaclass from finding it: `_find_new_` takes the first `__new__` in the
+    # class body, so seeding the plain mixin `__new__` makes the saved values
+    # reach the members untouched
+    if user_new is not None or any('__new_member__' in base.__dict__
+                                   for base in bases):
+        member_type, _first_enum = metatype._get_mixins_(name, bases)
+        namespace['__new__'] = member_type.__new__
+    if boundary is None:
+        cls = metatype(name, bases, namespace)
+    else:
+        cls = metatype(name, bases, namespace, boundary=boundary)
+    for key, (_value, state) in members.items():
+        member = cls._member_map_.get(key)
+        if member is not None and state:
+            member.__dict__.update(state)
+    if user_new is None:
+        cls._new_member_ = object.__new__
+        if '__new_member__' in cls.__dict__:
+            delattr(cls, '__new_member__')
+    else:
+        cls.__new_member__ = user_new
+        cls._new_member_ = user_new
+    if user_init is None:
+        delattr(cls, '__init__')
+    else:
+        cls.__init__ = user_init
+    return cls
+
+
+def _enum_placeholder_init(self, *args, **kwargs):
+    """stand-in `__init__` while an enum class is rebuilt from saved values"""
 
 def _create_function(fcode, fglobals, fname=None, fdefaults=None,
                      fclosure=None, fdict=None, fkwdefaults=None):
@@ -1982,6 +2061,33 @@ def save_type(pickler, obj, postproc_list=None):
 
             # thanks to Tom Stepleton pointing out pickler._session unneeded
             logger.trace(pickler, "T2: %s", obj)
+
+            # special case: enum classes, whose metaclass builds members
+            # through a prepared namespace (e.g. `enum._EnumDict`), which a
+            # plain dict snapshot cannot provide. Rebuild the class from its
+            # raw member values instead (issues #250, #697).
+            if isinstance(obj, EnumMeta) and obj.__bases__ \
+            and not hasattr(obj, '__orig_bases__'):
+                members = {
+                    name: (member._value_,
+                           {k: v for k, v in member.__dict__.items()
+                            if k not in ('_name_', '_value_', '_sort_order_',
+                                         '__objclass__')})
+                    for name, member in obj._member_map_.items()}
+                _sentinel = object()
+                attrs = {key: value for key, value in obj.__dict__.items()
+                         if key not in members
+                         and key not in _ENUM_MACHINERY
+                         and key not in ('__weakref__', '__dict__')
+                         # skip defaults inherited from any base
+                         and not any(getattr(base, key, _sentinel) is value
+                                     for base in obj.__bases__)}
+                _save_with_postproc(pickler, (_create_enum, (
+                    type(obj), obj.__name__, obj.__bases__, members, attrs
+                )), obj=obj, postproc_list=postproc_list)
+                logger.trace(pickler, "# T2E: %s", obj)
+                return
+
             _dict, attrs = _get_typedict_type(obj, obj.__dict__.copy(), None, postproc_list) # copy dict proxy to a dict
 
            #print (_dict)
