@@ -50,7 +50,7 @@ OLD38 = (sys.hexversion < 0x3080000)
 OLD39 = (sys.hexversion < 0x3090000)
 OLD310 = (sys.hexversion < 0x30a0000)
 OLD312a7 = (sys.hexversion < 0x30c00a7)
-#IS_NOGIL = sys.version_info >= (3, 13) and getattr(sys.flags, 'nogil', False)
+IS_NOGIL = sys.version_info >= (3, 13) and getattr(sys.flags, 'nogil', False)
 #XXX: get types from .objtypes ?
 import builtins as __builtin__
 from pickle import _Pickler as StockPickler, Unpickler as StockUnpickler
@@ -2385,11 +2385,23 @@ if IS_PYPY:
         logger.trace(pickler, "# Cx")
 
 elif HAS_CTYPES:
-    class PyContextTokenStruct(ctypes.Structure):
-        _fields_ = [
-            # PyObject_HEAD fields
+    if IS_NOGIL:
+        _PyObject_HEAD = [
+            ("ob_tid", ctypes.c_size_t),
+            ("ob_flags", ctypes.c_uint16),
+            ("ob_mutex", ctypes.c_uint8),
+            ("ob_gc_bits", ctypes.c_uint8),
+            ("ob_ref_local", ctypes.c_uint32),
+            ("ob_ref_shared", ctypes.c_ssize_t),
+            ("ob_type", ctypes.c_void_p),
+        ]
+    else:
+        _PyObject_HEAD = [
             ("ob_refcnt", ctypes.c_ssize_t),
             ("ob_type", ctypes.c_void_p),
+        ]
+    class PyContextTokenStruct(ctypes.Structure):
+        _fields_ = _PyObject_HEAD + [
             # Token fields
             ("tok_ctx", ctypes.c_void_p),   # pointer to PyContext instance
             ("tok_var", ctypes.c_void_p),   # pointer to PyContextVar instance
@@ -2399,10 +2411,7 @@ elif HAS_CTYPES:
 
     '''
     class PyContextStruct(ctypes.Structure):
-        _fields_ = [
-            # PyObject_HEAD fields
-            ("ob_refcnt", ctypes.c_ssize_t),
-            ("ob_type", ctypes.c_void_p),
+        _fields_ = _PyObject_HEAD + [
             # Context fields
             ("ctx_prev", ctypes.c_void_p),   # pointer to PyContext
             ("ctx_vars", ctypes.c_void_p),   # pointer to PyHamtObject
