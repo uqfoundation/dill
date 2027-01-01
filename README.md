@@ -146,11 +146,16 @@ as keyword arguments to several ``dill`` functions:
 * with *recurse=True*, objects referred to in the global dictionary are
   recursively traced and pickled, instead of the default behavior of
   attempting to store the entire global dictionary.
-* with *fmode*, the contents of the file can be pickled along with the file
-  handle, which is useful if the object is being sent over the wire to a
-  remote system which does not have the original file on disk. Options are
-  *HANDLE_FMODE* for just the handle, *CONTENTS_FMODE* for the file content
-  and *FILE_FMODE* for content and handle.
+* with *fmode*, three options control how named files are restored:
+  *HANDLE_FMODE* (the default) reopens the file in its original mode without
+  storing the file contents or restoring the saved position.
+  *CONTENTS_FMODE* also does not store file contents, but preserves existing
+  contents when reopening for writing and restores the saved position,
+  clamping it to the end of the file if necessary.
+  *FILE_FMODE* stores the file contents as well as the mode and position.
+  This is useful when sending a file handle to a remote system, provided
+  the original path can be opened there. Unpickling in this mode can
+  overwrite an existing file with the saved contents.
 * with *ignore=False*, objects reconstructed with types defined in the
   top-level script environment use the existing type in the environment
   rather than a possibly different reconstructed type.
