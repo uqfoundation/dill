@@ -243,6 +243,16 @@ def test_repl():
   assert 'def f()' in src
 
 
+def test_data_source():
+  # strings and containers are their own source, whatever is in them
+  for value in ['<hi>', b'<hi>', ['<a>'], {'k': '<v>'}, ('<a>', 1), {'<a>'},
+                'nan', 'inf', 'NaN', 'Inf']:
+    for source in (importable(value, alias='_x'), getimport(value, alias='_x'),
+                   getimport(value, alias='_x', verify=False, builtin=True)):
+      scope = {}
+      exec(source, scope)
+      assert scope['_x'] == value and type(scope['_x']) is type(value)
+
 if __name__ == '__main__':
     test_getsource()
     test_itself()
@@ -257,4 +267,5 @@ if __name__ == '__main__':
     test_safe()
     test_safe_import()
     test_name_not_a_pattern()
+    test_data_source()
     #test_repl()

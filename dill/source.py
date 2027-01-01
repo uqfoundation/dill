@@ -707,7 +707,7 @@ def _namespace(obj):
         return qual + [name] #XXX: can be wrong for some aliased objects
     except Exception: pass
     # special case: numpy.inf and numpy.nan (we don't want them as floats)
-    if str(obj) in ['inf','nan','Inf','NaN']: # is more, but are they needed?
+    if not isinstance(obj, str) and str(obj) in ['inf','nan','Inf','NaN']: # is more, but are they needed?
         return ['numpy'] + [str(obj)]
     # mostly for classes and class instances and such
     module = getattr(obj.__class__, '__module__', None)
@@ -721,6 +721,16 @@ def _namespace(obj):
         if _intypes(qual[-1]): module = 'types' #XXX: BuiltinFunctionType
         qual = [module] + qual
     return qual
+
+
+def _isliteral(obj):
+    """True if the repr of the object is a python literal equal to it"""
+    from ast import literal_eval
+    try:
+        value = literal_eval(repr(obj))
+        return type(value) is type(obj) and bool(value == obj)
+    except Exception:
+        return False
 
 
 #NOTE: 05/25/14 broke backward compatibility: added 'alias' as 3rd argument
@@ -792,6 +802,10 @@ def getimport(obj, alias='', verify=True, builtin=False, enclosing=False):
     qual = _namespace(obj)
     head = '.'.join(qual[:-1])
     tail = qual[-1]
+    # plain data is its own source, even if the repr contains '<...>'
+    if head in ['builtins','__builtin__'] and _isliteral(obj):
+        _alias = '%s = ' % alias if alias else ''
+        return _alias+'%r\n' % (obj,)
     # for named things... with a nice repr #XXX: move into _namespace?
     try: # look for '<...>' and be mindful it might be in lists, dicts, etc...
         name = repr(obj).split('<',1)[1].split('>',1)[1]
