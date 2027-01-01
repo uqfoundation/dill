@@ -44,13 +44,14 @@ log = logger # backward compatibility (see issue #582)
 
 import os
 import sys
+import sysconfig
 diff = None
 _use_diff = False
 OLD38 = (sys.hexversion < 0x3080000)
 OLD39 = (sys.hexversion < 0x3090000)
 OLD310 = (sys.hexversion < 0x30a0000)
 OLD312a7 = (sys.hexversion < 0x30c00a7)
-IS_NOGIL = sys.version_info >= (3, 13) and getattr(sys.flags, 'nogil', False)
+IS_NOGIL = bool(sysconfig.get_config_var("Py_GIL_DISABLED"))
 #XXX: get types from .objtypes ?
 import builtins as __builtin__
 from pickle import _Pickler as StockPickler, Unpickler as StockUnpickler
