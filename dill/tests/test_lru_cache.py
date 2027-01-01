@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 #
 # Author: Anton Soloviev (@antonsoo)
-# Copyright (c) 2026 The Uncertainty Quantification Foundation.
+# Copyright (c) 2026-2027 The Uncertainty Quantification Foundation.
 # License: 3-clause BSD.  The full license text is available at:
 #  - https://github.com/uqfoundation/dill/blob/master/LICENSE
 
