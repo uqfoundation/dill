@@ -50,11 +50,12 @@ OLD38 = (sys.hexversion < 0x3080000)
 OLD39 = (sys.hexversion < 0x3090000)
 OLD310 = (sys.hexversion < 0x30a0000)
 OLD312a7 = (sys.hexversion < 0x30c00a7)
+#IS_NOGIL = sys.version_info >= (3, 13) and getattr(sys.flags, 'nogil', False)
 #XXX: get types from .objtypes ?
 import builtins as __builtin__
 from pickle import _Pickler as StockPickler, Unpickler as StockUnpickler
 from pickle import GLOBAL, POP
-from _contextvars import Context as ContextType
+from _contextvars import Context as ContextType, ContextVar as ContextVarType, Token as TokenType
 from _thread import LockType
 from _thread import RLock as RLockType
 try:
@@ -1017,6 +1018,116 @@ def _create_namedtuple(name, fieldnames, modulename, defaults=None):
     import collections
     t = collections.namedtuple(name, fieldnames, defaults=defaults, module=modulename)
     return t
+
+def _locate_contextvar(contextvar):
+    "get dict of tuples of (__module__, __qualname__) for ContextVar"
+    mods = []; main = []
+    # iterate over a snapshot of loaded modules
+    for mod_name, module in list(sys.modules.items()):
+        mod = main if mod_name in ('__main__','__mp_main__') else mods
+        if module is None:
+            continue
+        try:
+            members = inspect.getmembers(module)
+        except Exception:
+            continue
+        for attr_name, obj in members:
+            # check module-level variables
+            if obj is contextvar:
+                mod.reverse()
+                mod.append((mod_name, attr_name))
+                mod.reverse()
+            # check module-level Context objects
+            elif isinstance(obj, ContextType) and contextvar in obj:
+                #mod.append((mod_name, f"{attr_name}|{contextvar.name}"))
+                pass #FIXME
+            # check class-level attributes defined in this module
+            elif inspect.isclass(obj) and getattr(obj, "__module__", None) == mod_name:
+                for cls_attr, cls_val in obj.__dict__.items():
+                    if cls_val is contextvar:
+                        mod.append((mod_name, f"{obj.__qualname__}.{cls_attr}"))
+                    elif isinstance(cls_val, ContextType) and contextvar in cls_val:
+                        #mod.append((mod_name, f"{obj.__qualname__}.{cls_attr}|{contextvar.name}"))
+                        pass #FIXME
+    kwds = {}
+    if mods: kwds['mods'] = mods
+    if main: kwds['main'] = main
+    return kwds # or None
+
+def _create_contextvar(name, kwds, contextvar=None):
+    if contextvar is None: contextvar = ContextVarType
+    default = {'default': kwds['default']} if 'default' in kwds else {}
+    if 'mods' in kwds or 'main' in kwds:
+        def _lookup_contextvar(name, default, contextvar=None, locations=None):
+            if contextvar is None: contextvar = ContextVarType
+            if locations is None: locations = [] #XXX: [(__main__, v)] sketchy
+            for m,v in locations:
+                module = _import_module(m, safe=True)
+                try:
+                    obj = _getattribute(module, v)[0] #XXX: __main__.v ?
+                    if isinstance(obj, contextvar):
+                        if obj.name != name: continue
+                        try:
+                            obj_default = ContextType().run(obj.get)
+                            if default and (default['default'] is obj_default):
+                                return obj #XXX: is or == ?
+                        except LookupError:
+                            if not default: return obj
+                except AttributeError:
+                    pass
+            return
+    # check for contextvar with same name and value #XXX: issues with this?
+    if 'mods' in kwds:
+        obj = _lookup_contextvar(name, default, contextvar, kwds['mods'])
+        if obj is not None: return obj
+    if 'main' in kwds: #XXX: don't lookup in main by __main__.name
+        obj = _lookup_contextvar(name, default, contextvar, kwds['main'])
+        if obj is not None: return obj
+        else: pass #XXX: instead use a dummy module with only ContextVars
+    # if lookup fails, create a new contextvar
+    if default:
+        return contextvar(name, default=default['default'])
+    return contextvar(name)
+
+def _create_token(ctx, var, kwds):
+    used = kwds.get('used', 0)
+    old_value = kwds.get('old', TokenType.MISSING)
+    MISSING = object()
+    #if ctx is None: ctx = _current_context() # was not able to be stored
+    if ctx is None: ctx = ContextType() # isolated
+    var_value = ctx.get(var, MISSING)
+    #XXX: define _lookup_token (similar to _lookup_contextvar)?
+    # create a new token with the given attributes
+    obj = ctx.run(var.set, old_value) # set token old_value
+    if var_value is MISSING:
+        obj = ctx.run(var.set, TokenType.MISSING) # set to missing
+        tok = ctx.run(var.set, TokenType.MISSING)
+        ctx.run(var.reset, tok) # remove var from context
+    else:
+        obj = ctx.run(var.set, var_value) # reset to var_value
+    if used: ctx.run(var.reset, obj)
+    return obj
+
+def _create_context(items, kwds, context=ContextType):
+    # kwds dict may have (ctx_prev, ctx_weakreflist, ctx_entered)
+    #refs = kwds.get('weakreflist', None) #XXX: skipped
+    #entered = kwds.get('entered', 0) #XXX: skipped
+    #prev = kwds.get('prev', None) #XXX: skipped
+    obj = context()
+    for var,val in items:
+        obj.run(var.set, val)
+    ''' #XXX: enable with one of dill.settings?
+    obj_addr = id(obj)
+    prev_addr = id(prev)
+    # increment reference count for ctx_prev to prevent garbage collection
+    ctypes.pythonapi.Py_IncRef(ctypes.py_object(prev))
+    # map the structure onto the target memory address location
+    obj_c_struct = PyContextStruct.from_address(obj_addr)
+    # modify obj internals
+    obj_c_struct.ctx_prev = prev_addr
+    obj_c_struct.ctx_entered = entered
+    '''
+    return obj
 
 def _create_capsule(pointer, name, context, destructor):
     attr_found = False
@@ -2245,11 +2356,176 @@ if HAS_CTYPES and hasattr(ctypes, 'pythonapi'):
 else:
     _testcapsule = None
 
-@register(ContextType)
-def save_context(pickler, obj):
-    logger.trace(pickler, "Cx: %s", obj)
-    pickler.save_reduce(ContextType, tuple(obj.items()), obj=obj)
-    logger.trace(pickler, "# Cx")
+if IS_PYPY:
+    @register(TokenType)
+    def save_token(pickler, obj):
+        logger.trace(pickler, "Tok: %s", obj)
+        c_var = {}
+        if obj.old_value is not TokenType.MISSING:
+            c_var['old'] = obj.old_value
+        ctx = obj._context
+        if obj._used:
+            c_var['used'] = obj._used
+        pickler.save_reduce(_create_token, (ctx, obj.var, c_var), obj=obj)
+        logger.trace(pickler, "# Tok")
+
+    @register(ContextType)
+    def save_context(pickler, obj):
+        logger.trace(pickler, "Cx: %s", obj)
+        ctx_type = obj.__class__
+        items = tuple(obj.items())
+        c_var = {}
+        '''
+        if obj._is_entered:
+            c_var['entered'] = int(obj._is_entered)
+        #if obj.prev is not None: #XXX: not stored on obj, is stored on stack
+        #    c_var['prev'] = obj.prev #XXX: copy_context from frame.f_back
+        '''
+        pickler.save_reduce(_create_context, (items, c_var, ctx_type), obj=obj)
+        logger.trace(pickler, "# Cx")
+
+elif HAS_CTYPES:
+    class PyContextTokenStruct(ctypes.Structure):
+        _fields_ = [
+            # PyObject_HEAD fields
+            ("ob_refcnt", ctypes.c_ssize_t),
+            ("ob_type", ctypes.c_void_p),
+            # Token fields
+            ("tok_ctx", ctypes.c_void_p),   # pointer to PyContext instance
+            ("tok_var", ctypes.c_void_p),   # pointer to PyContextVar instance
+            ("tok_oldval", ctypes.c_void_p),# pointer to old value (or sentinel)
+            ("tok_used", ctypes.c_int),     # flag True if reset was called
+        ]
+
+    '''
+    class PyContextStruct(ctypes.Structure):
+        _fields_ = [
+            # PyObject_HEAD fields
+            ("ob_refcnt", ctypes.c_ssize_t),
+            ("ob_type", ctypes.c_void_p),
+            # Context fields
+            ("ctx_prev", ctypes.c_void_p),   # pointer to PyContext
+            ("ctx_vars", ctypes.c_void_p),   # pointer to PyHamtObject
+            ("ctx_weakreflist", ctypes.c_void_p), # pointer to PyObject
+            # mutex is required for python 3.13+ freethreaded
+            *([('ctx_mutex', ctypes.c_uint64)] if IS_NOGIL else []),
+            ("ctx_entered", ctypes.c_int),   # int
+        ]
+    '''
+
+    @register(TokenType)
+    def save_token(pickler, obj):
+        logger.trace(pickler, "Tok: %s", obj)
+        c_var = {}
+        if obj.old_value is not TokenType.MISSING:
+            c_var['old'] = obj.old_value
+        c_token = PyContextTokenStruct.from_address(id(obj))
+        ctx = ctypes.cast(c_token.tok_ctx, ctypes.py_object).value
+        if c_token.tok_used:
+            c_var['used'] = c_token.tok_used
+        pickler.save_reduce(_create_token, (ctx, obj.var, c_var), obj=obj)
+        logger.trace(pickler, "# Tok")
+
+    @register(ContextType)
+    def save_context(pickler, obj):
+        logger.trace(pickler, "Cx: %s", obj)
+        ctx_type = obj.__class__
+        items = tuple(obj.items())
+        c_var = {}
+        '''
+        c_ctx = PyContextStruct.from_address(id(obj))
+        if c_ctx.ctx_entered:
+            c_var['entered'] = c_ctx.ctx_entered
+        if c_ctx.ctx_prev is not None:
+            c_var['prev'] = ctypes.cast(c_ctx.ctx_prev, ctypes.py_object).value
+        '''
+        pickler.save_reduce(_create_context, (items, c_var, ctx_type), obj=obj)
+        logger.trace(pickler, "# Cx")
+
+else: # not HAS_CTYPES
+    @register(TokenType)
+    def save_token(pickler, obj):
+        logger.trace(pickler, "Tok: %s", obj)
+        c_var = {}
+        if obj.old_value is not TokenType.MISSING:
+            c_var['old'] = obj.old_value
+        if 'used var=' in repr(obj):
+            c_var['used'] = 1
+        # get tok_ctx
+        def _runsafe(f):
+            def factory(*args, **kwds):
+                try:
+                    return f(*args, **kwds)
+                except RuntimeError:
+                    return None
+            return factory
+        @_runsafe
+        def _token_context(token):
+            "return the token's context, if found in memory"
+            try:
+                ContextType().run(token.var.reset, token)
+            except ValueError as e:
+                error_msg = str(e)
+                if "was created in a different Context" not in error_msg:
+                    raise e
+                from gc import get_referents
+                for obj in get_referents(token):
+                    if isinstance(obj, ContextType): #XXX: and ?
+                        return obj
+            except RuntimeError as e:
+                from gc import get_referents
+                for obj in get_referents(token):
+                    if isinstance(obj, ContextType): #XXX: and ?
+                        return obj
+            raise RuntimeError("Could not locate token's Context")
+        ctx = _token_context(obj)
+        pickler.save_reduce(_create_token, (ctx, obj.var, c_var), obj=obj)
+        logger.trace(pickler, "# Tok")
+
+    @register(ContextType)
+    def save_context(pickler, obj):
+        logger.trace(pickler, "Cx: %s", obj)
+        ctx_type = obj.__class__
+        items = tuple(obj.items())
+        c_var = {}
+        '''
+        def _entered_context(ctx):
+            "determine if context is_entered (e.g. called inside ctx.run)"
+            try:
+                ctx.run(lambda: None)
+                return False
+            except RuntimeError as e:
+                if "already entered" in str(e):
+                    return True
+                raise e
+        def _previous_context(ctx): #XXX: always None if IS_PYPY?
+            "return the previous context, if found in memory"
+            from gc import get_referents
+            for obj in get_referents(ctx):
+                if isinstance(obj, ContextType) and obj not in ctx.values():
+                    return obj
+            return
+        if _entered_context(obj):
+            c_var['entered'] = 1 #XXX: or True?
+        ctx_prev = _previous_context(ctx)
+        if ctx_prev is not None:
+            c_var['prev'] = ctx_prev
+        '''
+        pickler.save_reduce(_create_context, (items, c_var, ctx_type), obj=obj)
+        logger.trace(pickler, "# Cx")
+
+
+@register(ContextVarType)
+def save_contextvar(pickler, obj):
+    logger.trace(pickler, "CxV: %s", obj)
+    obj_class = obj.__class__
+    c_var = _locate_contextvar(obj)
+    try:
+        c_var['default'] = ContextType().run(obj.get)
+    except LookupError:
+        pass
+    pickler.save_reduce(_create_contextvar, (obj.name, c_var, obj_class), obj=obj)
+    logger.trace(pickler, "# CxV")
 
 
 #############################
