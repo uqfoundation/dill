@@ -43,6 +43,14 @@ def capture(stream='stdout'):
 def b(x): # deal with b'foo' versus 'foo'
     return x.encode('utf-8')
 
+def _tagged_source(object, alias):
+    """source code for object, tagged with the name that load_source evaluates"""
+    from .source import importable, getname
+    name = str(alias) or getname(object)
+    if name is None and object is not None: # a value without a name of its own
+        name = alias = '_obj'
+    return b(''.join([importable(object, alias=alias), "\n#NAME: %s\n" % name]))
+
 def load_source(file, **kwds):
     """load an object that was stored with dill.temp.dump_source
 
@@ -94,6 +102,7 @@ Loads with "import" or "dill.temp.load_source".  Returns the filehandle.
 
 Optional kwds:
     If 'alias' is specified, the object will be renamed to the given string.
+    An object without a name, such as an int or a list, is stored as '_obj'.
 
     If 'prefix' is specified, the file name will begin with that prefix,
     otherwise a default prefix is used.
@@ -107,16 +116,13 @@ Optional kwds:
 
 NOTE: Keep the return value for as long as you want your file to exist !
     """ #XXX: write a "load_source"?
-    from .source import importable, getname
     import tempfile
     kwds.setdefault('delete', True)
     kwds.pop('suffix', '') # this is *always* '.py'
     alias = kwds.pop('alias', '') #XXX: include an alias so a name is known
-    name = str(alias) or getname(object)
-    name = "\n#NAME: %s\n" % name
     #XXX: assumes kwds['dir'] is writable and on $PYTHONPATH
     file = tempfile.NamedTemporaryFile(suffix='.py', **kwds)
-    file.write(b(''.join([importable(object, alias=alias),name])))
+    file.write(_tagged_source(object, alias))
     file.flush()
     return file
 
@@ -245,15 +251,13 @@ Loads by with dill.temp.loadIO_source.  Returns the buffer object.
 
 Optional kwds:
     If 'alias' is specified, the object will be renamed to the given string.
+    An object without a name, such as an int or a list, is stored as '_obj'.
     """
-    from .source import importable, getname
     from io import BytesIO as StringIO
     alias = kwds.pop('alias', '') #XXX: include an alias so a name is known
-    name = str(alias) or getname(object)
-    name = "\n#NAME: %s\n" % name
     #XXX: assumes kwds['dir'] is writable and on $PYTHONPATH
     file = StringIO()
-    file.write(b(''.join([importable(object, alias=alias),name])))
+    file.write(_tagged_source(object, alias))
     file.flush()
     return file
 
