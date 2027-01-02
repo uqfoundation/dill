@@ -194,11 +194,25 @@ def test_one_arg_functions():
     _obj = loadIO_source(pyfile)
     assert _obj(4) == obj(4)
 
-# test instance-type objects
-#for obj in [_bar, _foo]:
-#  pyfile = dumpIO_source(obj, alias='_obj')
-#  _obj = loadIO_source(pyfile)
-#  assert type(_obj) == type(obj)
+def test_instance_source():
+    from tempfile import TemporaryDirectory
+
+    obj = Foo()
+    obj.data = b'__main__'
+    with dumpIO_source(obj, alias='_obj') as buffer:
+        loaded = loadIO_source(buffer)
+        assert loaded.data == obj.data
+        assert loaded.bar(3) == 12
+    with TemporaryDirectory() as directory:
+        with dump_source(obj, alias='_obj', dir=directory, delete=False) as pyfile:
+            filename = pyfile.name
+        assert load_source(filename).data == obj.data
+
+    source = dill.source.dumpsource(obj, alias='_obj', new=True, enclose=False)
+    namespace = {'__name__': 'loaded_module'}
+    exec(source, namespace)
+    assert type(namespace['_obj']) is namespace['Foo']
+    assert namespace['_obj'].data == obj.data
 
 # test the rest of the objects
 def test_the_rest():
@@ -222,4 +236,5 @@ if __name__ == '__main__':
     test_buffer_unpickle_errors()
     test_two_arg_functions()
     test_one_arg_functions()
+    test_instance_source()
     test_the_rest()

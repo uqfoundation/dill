@@ -171,7 +171,9 @@ def test_numpy():
 
 #NOTE: if before getimport(pow), will cause pow to throw AssertionError
 def test_foo():
-  assert importable(_foo, source=True).startswith("import dill\nclass Foo(object):\n  def bar(self, x):\n    return x*x+x\ndill.loads(")
+  source = importable(_foo, source=True)
+  assert source.startswith("import dill\nclass Foo(object):\n  def bar(self, x):\n    return x*x+x\ndill.source._load_instance(")
+  exec(source, {})
 
 def test_safe():
   import abc
