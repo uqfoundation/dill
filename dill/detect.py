@@ -150,8 +150,11 @@ def nestedglobals(func, recurse=True):
         except IndexError:
             pass #FIXME: HACK for IS_PYPY (3.11)
     for line in out.getvalue().splitlines():
-        if '_GLOBAL' in line:
+        # a class body reads globals with LOAD_NAME
+        if '_GLOBAL' in line or 'LOAD_NAME' in line:
             name = line.split('(')[-1].split(')')[0]
+            if 'LOAD_NAME' in line and name in ('__name__', '__annotations__'):
+                continue # the class body's own, to set __module__ and annotate
             if CAN_NULL:
                 names.add(name.replace('NULL + ', '').replace(' + NULL', ''))
             else:

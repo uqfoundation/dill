@@ -7,6 +7,7 @@
 
 import dill
 from functools import partial
+import types
 import warnings
 
 
@@ -126,6 +127,45 @@ def test_function_cells():
     assert copy(f())
 
 
+# limit and decorator are globals, set by test_class_body_globals
+def class_attribute():
+    class A:
+        value = limit
+    return A.value
+
+
+def method_default():
+    class A:
+        def get(self, value=limit):
+            return value
+    return A().get()
+
+
+def method_decorator():
+    class A:
+        @decorator
+        def get():
+            return 3
+    return A.get()
+
+
+def annotated_attribute():
+    class A:
+        value: int = limit
+    return A.value
+
+
+def test_class_body_globals():
+    # a namespace of no module, so that loading cannot take globals from one
+    # the annotations of the module hold a generator, which cannot be pickled
+    namespace = {'__name__': 'nowhere', 'limit': 7, 'decorator': staticmethod,
+                 '__annotations__': {'other': (i for i in ())}}
+    for function, result in [(class_attribute, 7), (method_default, 7),
+                             (method_decorator, 3), (annotated_attribute, 7)]:
+        function = types.FunctionType(function.__code__, namespace)
+        assert dill.copy(function, recurse=True)() == result
+
+
 def fib(n):
     assert n >= 0
     if n <= 1:
@@ -173,5 +213,6 @@ if __name__ == '__main__':
         test_partials()
         test_circular_reference()
         test_function_cells()
+        test_class_body_globals()
         test_recursive_function()
         test_collection_function_recursion()
