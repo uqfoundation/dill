@@ -378,7 +378,7 @@ class Pickler(StockPickler):
         self._postproc = OrderedDict()
         self._file = file
 
-    def save(self, obj, save_persistent_id=True):
+    def save(self, obj, save_persistent_id=True, **kwds):
         # numpy hack
         obj_type = type(obj)
         if NumpyArrayType and not (obj_type is type or obj_type in Pickler.dispatch):
@@ -425,7 +425,8 @@ class Pickler(StockPickler):
         if GENERATOR_FAIL and obj_type is GeneratorType:
             msg = "Can't pickle %s: attribute lookup builtins.generator failed" % GeneratorType
             raise PicklingError(msg)
-        StockPickler.save(self, obj, save_persistent_id)
+        # weak = kwds.get("weak", False) as of Python 3.16.0a2
+        StockPickler.save(self, obj, save_persistent_id, **kwds)
 
     save.__doc__ = StockPickler.save.__doc__
 
@@ -544,11 +545,15 @@ _incedental_reverse_typemap = {
     'BufferedReaderType': BufferedReaderType,
     'BufferedWriterType': BufferedWriterType,
     'TextWrapperType': TextWrapperType,
-    'PyBufferedRandomType': PyBufferedRandomType,
-    'PyBufferedReaderType': PyBufferedReaderType,
-    'PyBufferedWriterType': PyBufferedWriterType,
-    'PyTextWrapperType': PyTextWrapperType,
 }
+
+if PyTextWrapperType:
+    _incedental_reverse_typemap.update({
+        'PyBufferedRandomType': PyBufferedRandomType,
+        'PyBufferedReaderType': PyBufferedReaderType,
+        'PyBufferedWriterType': PyBufferedWriterType,
+        'PyTextWrapperType': PyTextWrapperType,
+    })
 
 _incedental_reverse_typemap.update({
     "DictKeysType": type({}.keys()),
