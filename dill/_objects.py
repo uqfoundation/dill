@@ -335,7 +335,6 @@ x['SocketType'] = _socket = socket.socket()
 x['SocketPairType'] = socket.socketpair()[0]
 # python runtime services (CH 27)
 a['GeneratorContextManagerType'] = contextlib.contextmanager(max)([1])
-#a['ContextType'] = contextvars.Context() #XXX: ContextVar
 
 try: # ipython
     __IPYTHON__ is True # is ipython
@@ -536,6 +535,109 @@ if hasattr(dataclasses, 'KW_ONLY'):
 
 if hasattr(dataclasses, '_FIELD_BASE'):
     a['DataclassesFieldBaseType'] = dataclasses._FIELD
+
+# -- newer standard library objects -----------------------------------------
+import asyncio
+import concurrent.futures
+import graphlib
+import ipaddress
+import mmap
+import pathlib
+import queue
+import statistics
+import string
+import types
+import typing
+import uuid
+import zoneinfo
+
+# types and typing
+a['SimpleNamespaceType'] = types.SimpleNamespace()
+a['MappingProxyType'] = types.MappingProxyType({})
+a['UnionType'] = int | str
+a['GenericAliasType'] = list[int]
+a['TypeVarType'] = typing.TypeVar('T')
+a['ParamSpecType'] = typing.ParamSpec('P')
+if sys.hexversion >= 0x30b0000:
+    a['ExceptionGroupType'] = ExceptionGroup('group', [ValueError()])
+if sys.hexversion >= 0x30c0000:
+    _scope = {}
+    exec('type Alias = int', {}, _scope) # a syntax error before 3.12
+    a['TypeAliasType'] = _scope['Alias']
+    del _scope
+if sys.hexversion >= 0x30e0000:
+    _scope = {}
+    exec('template = t"{1}"', {}, _scope) # a syntax error before 3.14
+    a['TStringTemplateType'] = _scope['template']
+    a['InterpolationType'] = _scope['template'].interpolations[0]
+    del _scope
+# context variables
+a['ContextType'] = contextvars.Context()
+a['ContextVarType'] = contextvars.ContextVar('var')
+a['TokenType'] = contextvars.ContextVar('var').set(None)
+# data types and modules
+a['ChainMapType'] = collections.ChainMap()
+a['TimeZoneType'] = datetime.timezone.utc
+try:
+    a['ZoneInfoType'] = zoneinfo.ZoneInfo('UTC')
+except zoneinfo.ZoneInfoNotFoundError: # no system or tzdata database
+    pass
+a['TopologicalSorterType'] = graphlib.TopologicalSorter()
+a['NormalDistType'] = statistics.NormalDist()
+a['UUIDType'] = uuid.UUID(int=0)
+a['IPv4AddressType'] = ipaddress.IPv4Address(0)
+a['PurePathType'] = pathlib.PurePath()
+a['StringTemplateType'] = string.Template('$name')
+a['CachedFunctionType'] = functools.lru_cache(maxsize=None)(len)
+# iterators
+a['MapType'] = map(len, [])
+a['FilterIteratorType'] = filter(None, [])
+a['EnumerateType'] = enumerate([])
+z = a if sys.hexversion < 0x30e00a1 else x
+z['AccumulateType'] = itertools.accumulate([]) # __reduce__ removed in 3.14
+z['ZipLongestType'] = itertools.zip_longest([])
+del z
+x['PairwiseType'] = itertools.pairwise([])
+if sys.hexversion >= 0x30c0000:
+    x['BatchedType'] = itertools.batched([], 1)
+# concurrency (nothing here starts a thread, process or task)
+a['EventType'] = threading.Event()
+a['SemaphoreType'] = threading.Semaphore()
+a['BarrierType'] = threading.Barrier(1)
+a['PriorityQueueType'] = queue.PriorityQueue()
+a['AsyncioLockType'] = asyncio.Lock()
+a['AsyncioEventType'] = asyncio.Event()
+a['AsyncioQueueType'] = asyncio.Queue()
+z = a if IS_PYPY else x # written in python on PyPy
+z['ThreadPoolExecutorType'] = concurrent.futures.ThreadPoolExecutor(1)
+z['ThreadLocalType'] = threading.local()
+z['SimpleQueueType'] = queue.SimpleQueue()
+del z
+async def _coroutine(): pass
+async def _asyncgenerator(): yield
+x['CoroutineType'] = _coroutine()
+x['CoroutineType'].close() # avoid 'never awaited' warnings
+x['AsyncGeneratorType'] = _asyncgenerator()
+# hashing
+x['Blake2bType'] = hashlib.blake2b()
+x['SHA3Type'] = hashlib.sha3_256()
+# operating system resources, closed as soon as they are made
+if not IS_PYODIDE:
+    x['MmapType'] = mmap.mmap(-1, 1)
+    x['MmapType'].close()
+    if not IS_PYPY:
+        try: # the current directory may not be readable
+            x['ScandirIteratorType'] = os.scandir(os.curdir)
+            x['ScandirIteratorType'].close()
+        except OSError:
+            pass
+if sys.hexversion >= 0x30e0000:
+    try: # an optional module
+        from compression import zstd
+        x['ZstdCompressorType'] = zstd.ZstdCompressor()
+        x['ZstdDecompressorType'] = zstd.ZstdDecompressor()
+    except ImportError:
+        pass
 
 # -- cleanup ----------------------------------------------------------------
 a.update(d) # registered also succeed
