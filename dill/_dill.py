@@ -1193,7 +1193,10 @@ def _get_attr(self, name):
 def _import_module(import_name, safe=False):
     try:
         if import_name.startswith('__runtime__.'):
-            return sys.modules[import_name]
+            module = sys.modules.get(import_name)
+            if module is not None:
+                return module
+            return ModuleType(import_name.partition('.')[-1])
         elif '.' in import_name:
             items = import_name.split('.')
             module = '.'.join(items[:-1])
@@ -1921,7 +1924,14 @@ def save_weakproxy(pickler, obj):
     return
 
 def _is_builtin_module(module):
-    if not hasattr(module, "__file__"): return True
+    if not hasattr(module, "__file__"):
+        spec = getattr(module, "__spec__", None)
+        if getattr(spec, "origin", None) in ("built-in", "frozen"):
+            return True
+        return (
+            module.__name__ in sys.builtin_module_names
+            and sys.modules.get(module.__name__) is module
+        )
     if module.__file__ is None: return False
     # If a module file name starts with prefix, it should be a builtin
     # module, so should always be pickled as a reference.

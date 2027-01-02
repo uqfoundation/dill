@@ -98,8 +98,49 @@ def test_no_builtin_check_for_dill_modules():
     assert dill.loads(pik)(2) == 3
 
 
+def test_synthetic_modules_without_file():
+    import types
+    import _frozen_importlib
+    import dill._dill as _dill
+
+    # Real builtin and frozen modules remain classified as builtin
+    assert _dill._is_builtin_module(sys)
+    assert _dill._is_builtin_module(_frozen_importlib)
+    assert dill.copy(sys) is sys
+    assert dill.copy(_frozen_importlib) is _frozen_importlib
+
+    # Unimportable synthetic module without __file__ round-trips by value
+    mod = types.ModuleType('dill_synthetic_test_mod')
+    mod.X = 42
+    assert not _dill._is_builtin_module(mod)
+    restored = dill.loads(dill.dumps(mod, byref=False))
+    assert isinstance(restored, types.ModuleType)
+    assert restored.__name__ == 'dill_synthetic_test_mod'
+    assert restored.X == 42
+
+    # Synthetic module colliding with a stdlib module name preserves contents
+    fake_types = types.ModuleType('types')
+    fake_types.PATCHED = True
+    assert not _dill._is_builtin_module(fake_types)
+    restored_types = dill.copy(fake_types)
+    assert restored_types is not fake_types
+    assert restored_types is not types
+    assert getattr(restored_types, 'PATCHED', False) is True
+    assert not hasattr(types, 'PATCHED')
+
+    # Synthetic module colliding with a C builtin module name preserves contents
+    fake_sys = types.ModuleType('sys')
+    fake_sys.CUSTOM = 'ok'
+    assert not _dill._is_builtin_module(fake_sys)
+    restored_sys = dill.copy(fake_sys)
+    assert restored_sys is not fake_sys
+    assert restored_sys is not sys
+    assert getattr(restored_sys, 'CUSTOM', None) == 'ok'
+
+
 if __name__ == '__main__':
     test_attributes()
     test_diff_attributes()
     test_module_is_none()
     test_no_builtin_check_for_dill_modules()
+    test_synthetic_modules_without_file()
