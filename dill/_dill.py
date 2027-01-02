@@ -76,6 +76,7 @@ EllipsisType = type(Ellipsis)
 #FileType = IOBase
 NotImplementedType = type(NotImplemented)
 SliceType = slice
+from struct import Struct as StructType
 TypeType = type # 'new-style' classes #XXX: unregistered
 XRangeType = range
 from types import MappingProxyType as DictProxyType, new_class
@@ -1845,6 +1846,13 @@ def save_slice(pickler, obj):
     logger.trace(pickler, "Sl: %s", obj)
     pickler.save_reduce(slice, (obj.start, obj.stop, obj.step), obj=obj)
     logger.trace(pickler, "# Sl")
+    return
+
+@register(StructType)
+def save_struct(pickler, obj):
+    logger.trace(pickler, "St: %s", obj)
+    pickler.save_reduce(StructType, (obj.format,), obj=obj)
+    logger.trace(pickler, "# St")
     return
 
 @register(XRangeType)

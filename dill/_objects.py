@@ -251,6 +251,7 @@ a['MethodType'] = _method = _class()._method #XXX: works when not imported!
 a['ModuleType'] = datetime
 a['NotImplementedType'] = NotImplemented
 a['SliceType'] = slice(1)
+d['StructType'] = struct.Struct('c')
 a['UnboundMethodType'] = _class._method #XXX: works when not imported!
 from dill._dill import get_file_type as openfile
 d['TextWrapperType'] = openfile('r', buffering=-1) # same as mode='w','w+','r+'
@@ -444,7 +445,6 @@ x['TracebackType'] = _function2()[1] #(see: inspect.getouterframes,getframeinfo)
 # built-in functions (CH 2)
 # built-in types (CH 5)
 # string services (CH 7)
-x['StructType'] = struct.Struct('c')
 x['CallableIteratorType'] = _srepattern.finditer('')
 x['SREMatchType'] = _srepattern.match('')
 x['SREScannerType'] = _srepattern.scanner('')
