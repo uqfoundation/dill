@@ -165,6 +165,29 @@ def test_collection_function_recursion():
     assert g()['g'] is g
 
 
+def is_even(n):
+    return n == 0 or is_odd(n - 1)
+
+
+def is_odd(n):
+    return n != 0 and is_even(n - 1)
+
+
+def test_mutual_recursion():
+    def even(n):
+        return n == 0 or odd(n - 1)
+
+    def odd(n):
+        return n != 0 and even(n - 1)
+
+    def factorial(n):
+        return 1 if n <= 1 else n * factorial(n - 1)
+
+    assert dill.copy(is_even, recurse=True)(4)
+    assert dill.copy(even, recurse=True)(4)
+    assert dill.copy(factorial, recurse=True)(5) == 120
+
+
 if __name__ == '__main__':
     with warnings.catch_warnings():
         warnings.simplefilter('error')
@@ -175,3 +198,4 @@ if __name__ == '__main__':
         test_function_cells()
         test_recursive_function()
         test_collection_function_recursion()
+        test_mutual_recursion()
