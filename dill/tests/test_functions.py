@@ -135,7 +135,92 @@ def test_code_object():
         except Exception as error:
             raise Exception("failed to construct code object with format version {}".format(version)) from error
 
+def _toplevel_decorator(fct):
+    @functools.wraps(fct)
+    def inner(x):
+        return fct(x) + 1
+    return inner
+
+
+@_toplevel_decorator
+def decorated_toplevel(x):
+    return x
+
+
+def test_qualname_preserved():
+    def my_decorator(fct):
+        def inner(*args):
+            return fct(*args) + 1
+        inner.__name__ = fct.__name__
+        inner.__qualname__ = fct.__qualname__
+        return inner
+
+    def wraps_decorator(fct):
+        @functools.wraps(fct)
+        def inner(*args):
+            return fct(*args) + 2
+        return inner
+
+    @my_decorator
+    def decorated_local(x):
+        return x
+
+    @wraps_decorator
+    def decorated_wraps_local(x):
+        return x
+
+    # Simulate top-level functions in __main__ where __name__ == __qualname__
+    ns = {'__name__': '__main__', 'functools': functools}
+    exec('''
+def my_decorator(fct):
+    def inner(*args):
+        return fct(*args) + 1
+    inner.__name__ = fct.__name__
+    inner.__qualname__ = fct.__qualname__
+    return inner
+
+def wraps_decorator(fct):
+    @functools.wraps(fct)
+    def inner(*args):
+        return fct(*args) + 2
+    return inner
+
+@my_decorator
+def main_manual(x):
+    return x
+
+@wraps_decorator
+def main_wraps(x):
+    return x
+
+def main_renamed(x):
+    return x
+main_renamed.__name__ = 'main_alias'
+main_renamed.__qualname__ = 'main_alias'
+''', ns)
+
+    cases = [
+        (decorated_toplevel, 'decorated_toplevel', 'decorated_toplevel', 2),
+        (decorated_local, 'decorated_local', decorated_local.__qualname__, 2),
+        (decorated_wraps_local, 'decorated_wraps_local', decorated_wraps_local.__qualname__, 3),
+        (ns['main_manual'], 'main_manual', 'main_manual', 2),
+        (ns['main_wraps'], 'main_wraps', 'main_wraps', 3),
+        (ns['main_renamed'], 'main_alias', 'main_alias', 1),
+    ]
+
+    for recurse in (False, True):
+        for fn, expected_name, expected_qualname, expected_val in cases:
+            for copy_fn in (
+                dill.loads(dill.dumps(fn, recurse=recurse)),
+                dill.copy(fn, recurse=recurse),
+            ):
+                assert copy_fn.__name__ == expected_name
+                assert copy_fn.__qualname__ == expected_qualname
+                assert copy_fn(1) == expected_val
+
+
 if __name__ == '__main__':
     test_functions()
     test_issue_510()
     test_code_object()
+    test_qualname_preserved()
