@@ -57,6 +57,17 @@ def test_objects(verbose=True):
        #pickles(member, exact=True, verbose=verbose)
         pickles(member, exact=False, verbose=verbose)
 
+
+def test_struct():
+    import struct
+
+    obj = struct.Struct('>IH')
+    pik = pickle.loads(pickle.dumps(obj))
+    assert type(pik) is struct.Struct
+    assert pik.format == obj.format
+    assert pik.size == obj.size
+    assert pik.unpack(pik.pack(1, 2)) == (1, 2)
+
 if __name__ == '__main__':
     import warnings
     warnings.simplefilter('ignore')
