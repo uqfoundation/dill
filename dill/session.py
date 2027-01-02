@@ -107,8 +107,8 @@ def _warn_if_default_path(filename):
     if filename is None:
         warnings.warn(_DEFAULT_PATH_WARNING, SecurityWarning, stacklevel=3)
 
-def _module_map():
-    """get map of imported modules"""
+def _module_map(object_ids=None):
+    """get map of imported modules, optionally limiting member lookups by identity"""
     from collections import defaultdict
     from types import SimpleNamespace
     modmap = SimpleNamespace(
@@ -122,8 +122,11 @@ def _module_map():
         if '.' not in modname:
             modmap.top_level[id(module)] = modname
         for objname, modobj in module.__dict__.items():
+            objid = id(modobj)
+            if object_ids is not None and objid not in object_ids:
+                continue
             modmap.by_name[objname].append((modobj, modname))
-            modmap.by_id[id(modobj)].append((modobj, objname, modname))
+            modmap.by_id[objid].append((modobj, objname, modname))
     return modmap
 
 IMPORTED_AS_TYPES = (ModuleType, TypeType, FunctionType, MethodType, BuiltinMethodType)
@@ -147,7 +150,8 @@ def _lookup_module(modmap, name, obj, main_module):
     return None, None
 
 def _stash_modules(main_module):
-    modmap = _module_map()
+    # Both name and alias lookups require the same object in the saved namespace.
+    modmap = _module_map(set(map(id, main_module.__dict__.values())))
     newmod = ModuleType(main_module.__name__)
 
     imported = []

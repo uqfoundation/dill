@@ -226,6 +226,22 @@ def test_runtime_module():
     assert runtime.x == 42
     assert runtime not in sys.modules.values()
 
+def test_module_map_filter():
+    from types import ModuleType
+    source = ModuleType('__dill_map_source__')
+    source.first = source.alias = []
+    source.other = []
+    sys.modules[source.__name__] = source
+    try:
+        modmap = dill.session._module_map({id(source.first)})
+        assert set(modmap.by_name) == {'first', 'alias'}
+        assert set(modmap.by_id) == {id(source.first)}
+        assert modmap.by_name['alias'][0][0] is source.first
+        assert modmap.top_level[id(source)] == source.__name__
+        assert id(source.other) in dill.session._module_map().by_id
+    finally:
+        del sys.modules[source.__name__]
+
 def test_refimported_imported_as():
     import collections
     import concurrent.futures
@@ -415,6 +431,7 @@ if __name__ == '__main__':
     test_session_main(refimported=True)
     test_session_other()
     test_runtime_module()
+    test_module_map_filter()
     test_refimported_imported_as()
     test_load_module_asdict()
     test_symlink_rejected()
