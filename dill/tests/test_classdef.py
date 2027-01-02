@@ -336,6 +336,41 @@ def test_inherit(): #NOTE: see issue #612
     assert Bar.__dict__['n'] is Baz.__dict__['n']
 
 
+def test_ctypes_metaclasses():
+    import ctypes
+    class Point(ctypes.Structure):
+        _fields_ = [('x', ctypes.c_int), ('y', ctypes.c_int)]
+
+    class Value(ctypes.Union):
+        _fields_ = [('number', ctypes.c_int), ('fraction', ctypes.c_float)]
+
+    class MyInt(ctypes.c_int):
+        pass
+
+    # pickled by value: the hidden metaclass must round-trip
+    for cls in (Point, Value, MyInt):
+        assert dill.pickles(type(cls))
+
+    _Point = dill.loads(dill.dumps(Point))
+    assert _Point.__name__ == 'Point'
+    assert type(_Point) is type(Point)
+    assert [field[0] for field in _Point._fields_] == ['x', 'y']
+
+    p = dill.loads(dill.dumps(Point(1, 2)))
+    assert (p.x, p.y) == (1, 2)
+    assert isinstance(p, ctypes.Structure)
+
+    _Value = dill.loads(dill.dumps(Value))
+    assert type(_Value) is type(Value)
+    v = dill.loads(dill.dumps(Value(fraction=0.5)))
+    assert abs(v.fraction - 0.5) < 1e-6
+
+    _MyInt = dill.loads(dill.dumps(MyInt))
+    assert type(_MyInt) is type(MyInt)
+    i = dill.loads(dill.dumps(MyInt(3)))
+    assert i.value == 3
+
+
 if __name__ == '__main__':
     test_class_instances()
     test_class_objects()
@@ -351,3 +386,4 @@ if __name__ == '__main__':
     test_metaclass()
     test_enummeta()
     test_inherit()
+    test_ctypes_metaclasses()
