@@ -544,11 +544,15 @@ _incedental_reverse_typemap = {
     'BufferedReaderType': BufferedReaderType,
     'BufferedWriterType': BufferedWriterType,
     'TextWrapperType': TextWrapperType,
-    'PyBufferedRandomType': PyBufferedRandomType,
-    'PyBufferedReaderType': PyBufferedReaderType,
-    'PyBufferedWriterType': PyBufferedWriterType,
-    'PyTextWrapperType': PyTextWrapperType,
 }
+
+if PyTextWrapperType:
+    _incedental_reverse_typemap.update({
+        'PyBufferedRandomType': PyBufferedRandomType,
+        'PyBufferedReaderType': PyBufferedReaderType,
+        'PyBufferedWriterType': PyBufferedWriterType,
+        'PyTextWrapperType': PyTextWrapperType,
+    })
 
 _incedental_reverse_typemap.update({
     "DictKeysType": type({}.keys()),
